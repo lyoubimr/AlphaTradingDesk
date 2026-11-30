@@ -30,6 +30,7 @@ class InstrumentCreate(BaseModel):
     quote_currency: str | None = Field(default=None, max_length=10)
     pip_size: Decimal | None = Field(default=None, gt=0)
     tick_value: Decimal | None = Field(default=None, gt=0)
+    contract_size: Decimal | None = Field(default=None, gt=0)
     min_lot: Decimal | None = Field(default=None, gt=0)
     max_leverage: int | None = Field(default=None, gt=0)
 
@@ -45,6 +46,7 @@ class InstrumentOut(BaseModel):
     quote_currency: str | None
     pip_size: Decimal | None
     tick_value: Decimal | None
+    contract_size: Decimal | None
     min_lot: Decimal | None
     max_leverage: int | None
     is_active: bool

@@ -106,6 +106,7 @@ def create_instrument(
         quote_currency=data.quote_currency,
         pip_size=data.pip_size,
         tick_value=data.tick_value,
+        contract_size=data.contract_size,
         min_lot=data.min_lot,
         max_leverage=data.max_leverage,
         is_predefined=False,

@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import update as sa_update
@@ -244,9 +244,21 @@ def _compute_size_cfd(
     entry_price: Decimal,
     stop_loss: Decimal,
     tick_value: Decimal,
+    contract_size: Decimal | None = None,
+    min_lot: Decimal | None = None,
 ) -> Decimal:
-    """lots = risk_amount / (|entry_price - stop_loss| x tick_value)"""
+    """
+    With contract_size: lots = risk_amount / (|entry - SL| x contract_size), floored at min_lot.
+    Without: legacy lots = risk_amount / (|entry - SL| x tick_value).
+    risk_amount (profile currency) is treated 1:1 with the quote currency (no FX conversion).
+    """
     dist = _compute_price_distance(entry_price, stop_loss)
+    if contract_size:
+        if dist == 0:
+            return Decimal("0")
+        lots = (risk_amount / (dist * contract_size)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        floor = min_lot or Decimal("0.01")
+        return max(lots, floor)
     if dist == 0 or tick_value == 0:
         return Decimal("0")
     return (risk_amount / (dist * tick_value)).quantize(Decimal("0.01"))
@@ -300,7 +312,11 @@ def _compute_size_info(
 
     # -- CFD ------------------------------------------------------------------
     tick_value = instrument.tick_value if instrument and instrument.tick_value else Decimal("1")
-    lots = _compute_size_cfd(risk_amount, data.entry_price, data.stop_loss, tick_value)
+    contract_size = instrument.contract_size if instrument and instrument.contract_size else None
+    lots = _compute_size_cfd(
+        risk_amount, data.entry_price, data.stop_loss, tick_value,
+        contract_size, instrument.min_lot if instrument else None,
+    )
 
     max_lev = (
         instrument.max_leverage
@@ -308,7 +324,7 @@ def _compute_size_info(
         else DEFAULT_CFD_MAX_LEVERAGE
     )
     lev_cfd = Decimal(str(max_lev))
-    notional_cfd = (lots * DEFAULT_CFD_CONTRACT_SIZE * data.entry_price).quantize(Decimal("0.01"))
+    notional_cfd = (lots * (contract_size or DEFAULT_CFD_CONTRACT_SIZE) * data.entry_price).quantize(Decimal("0.01"))
     margin_required_cfd = (notional_cfd / lev_cfd).quantize(Decimal("0.01"))
     safe_margin = (margin_required_cfd * MARGIN_SAFETY_FACTOR).quantize(Decimal("0.01"))
     margin_warning = profile.capital_current < safe_margin
@@ -346,6 +362,12 @@ def _compute_potential_profit(
     best_tp = max(fixed_positions, key=lambda p: (p.position_number or 0))
     assert best_tp.take_profit_price is not None  # fixed positions always have a price
     distance = abs(best_tp.take_profit_price - data.entry_price)
+    if size_info.market_type == "CFD":
+        # Lots are rounded to the broker step, so derive profit from risk (R-multiple).
+        sl_dist = abs(data.entry_price - data.stop_loss)
+        if sl_dist == 0:
+            return Decimal("0.00")
+        return (size_info.risk_amount * distance / sl_dist).quantize(Decimal("0.01"))
     return (size_info.units_or_lots * distance).quantize(Decimal("0.01"))
 
 
@@ -968,12 +990,16 @@ def _recompute_size_info_from_trade(trade: Trade, db: Session) -> TradeSizeResul
 
     # CFD
     tick_value = instrument.tick_value if instrument and instrument.tick_value else Decimal("1")
-    lots = _compute_size_cfd(risk_amount, trade.entry_price, trade.initial_stop_loss or trade.stop_loss, tick_value)
+    contract_size = instrument.contract_size if instrument and instrument.contract_size else None
+    lots = _compute_size_cfd(
+        risk_amount, trade.entry_price, trade.initial_stop_loss or trade.stop_loss, tick_value,
+        contract_size, instrument.min_lot if instrument else None,
+    )
     max_lev = (
         instrument.max_leverage if instrument and instrument.max_leverage else DEFAULT_CFD_MAX_LEVERAGE
     )
     lev_cfd = Decimal(str(max_lev))
-    notional_cfd = (lots * DEFAULT_CFD_CONTRACT_SIZE * trade.entry_price).quantize(Decimal("0.01"))
+    notional_cfd = (lots * (contract_size or DEFAULT_CFD_CONTRACT_SIZE) * trade.entry_price).quantize(Decimal("0.01"))
     margin_required_cfd = (notional_cfd / lev_cfd).quantize(Decimal("0.01"))
     safe_margin = (margin_required_cfd * MARGIN_SAFETY_FACTOR).quantize(Decimal("0.01"))
     margin_warning = profile.capital_current < safe_margin

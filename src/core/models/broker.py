@@ -61,6 +61,8 @@ class Instrument(Base):
     quote_currency: Mapped[str | None] = mapped_column(String(10))
     pip_size: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
     tick_value: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
+    # CFD units per 1.0 lot (XAUUSD = 100 oz, EURUSD = 100000). NULL = legacy tick_value sizing.
+    contract_size: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
     min_lot: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))
     # Max leverage cap per instrument (crypto only — enforced with UI warning, not a hard block)
     # e.g. BTC/ETH: 50, large caps: 25, mid caps: 10, meme coins: 5

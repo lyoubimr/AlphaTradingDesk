@@ -203,6 +203,7 @@ export interface Instrument {
   quote_currency: string
   pip_size: string | null
   tick_value: string | null
+  contract_size: string | null
   min_lot: string
   max_leverage: number | null
   is_active: boolean
@@ -216,6 +217,7 @@ export interface InstrumentCreate {
   quote_currency?: string
   pip_size?: string
   tick_value?: string
+  contract_size?: string
   min_lot?: string
   max_leverage?: number
 }
