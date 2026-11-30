@@ -507,6 +507,18 @@ VANTAGE_INSTRUMENTS: list[dict] = [
 ]
 
 
+# Units per 1.0 lot; None = legacy tick_value sizing. Keep in sync with p8016 migration.
+_VANTAGE_CONTRACT_SIZES: dict[str, Decimal] = {
+    "XAUUSD": Decimal("100"),
+    "XAGUSD": Decimal("5000"),
+    "BTCUSD": Decimal("1"),
+    "EURUSD": Decimal("100000"),
+    "GBPUSD": Decimal("100000"),
+    "AUDUSD": Decimal("100000"),
+    "NZDUSD": Decimal("100000"),
+}
+
+
 def seed_instruments(session: Session, broker_ids: dict[str, int]) -> None:
     """
     Insert predefined instruments per broker. Skip existing rows (idempotent).
@@ -517,7 +529,10 @@ def seed_instruments(session: Session, broker_ids: dict[str, int]) -> None:
     vantage_id = broker_ids["Vantage"]
 
     kraken_rows = [{**r, "broker_id": kraken_id} for r in KRAKEN_INSTRUMENTS]
-    vantage_rows = [{**r, "broker_id": vantage_id} for r in VANTAGE_INSTRUMENTS]
+    vantage_rows = [
+        {**r, "broker_id": vantage_id, "contract_size": _VANTAGE_CONTRACT_SIZES.get(r["symbol"])}
+        for r in VANTAGE_INSTRUMENTS
+    ]
 
     for batch in (kraken_rows, vantage_rows):
         stmt = (

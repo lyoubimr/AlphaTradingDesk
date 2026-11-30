@@ -46,6 +46,7 @@ def _make_instrument(
     symbol: str = "PF_BTCUSD",
     asset_class: str = "Crypto",
     tick_value: Decimal | None = None,
+    contract_size: Decimal | None = None,
     max_leverage: int | None = None,
 ) -> Instrument:
     inst = Instrument(
@@ -54,6 +55,7 @@ def _make_instrument(
         display_name=symbol,
         asset_class=asset_class,
         tick_value=tick_value,
+        contract_size=contract_size,
         max_leverage=max_leverage,
         is_active=True,
     )
@@ -750,6 +752,40 @@ class TestCFDMarginWarning:
         assert resp.status_code == 201
         # margin_warning is a bool — present either way
         assert "margin_warning" in resp.json()["size_info"]
+
+
+class TestCFDContractSizeSizing:
+    def _open_gold(self, client: TestClient, db_session: Session, contract_size):
+        broker = _make_broker(db_session, name=f"VantageGold{contract_size}", market_type="CFD")
+        inst = _make_instrument(
+            db_session, broker, symbol="XAUUSD", asset_class="Commodities",
+            tick_value=Decimal("1"), contract_size=contract_size,
+        )
+        profile = _make_profile(db_session, broker, market_type="CFD", capital=Decimal("650"))
+        return client.post(
+            "/api/trades",
+            json=_open_payload(
+                profile, inst, pair="XAUUSD",
+                entry="3622.29", sl="3607.62", tp1="3657.32",
+            ),
+        )
+
+    def test_gold_lot_uses_100oz_contract(self, client: TestClient, db_session: Session):
+        resp = self._open_gold(client, db_session, Decimal("100"))
+
+        assert resp.status_code == 201
+        data = resp.json()
+        # risk 13 / (14.67 x 100) = 0.0089 -> 0.01 lot (min lot), not 0.89
+        assert Decimal(data["size_info"]["units_or_lots"]) == Decimal("0.01")
+        assert Decimal(data["size_info"]["notional"]) == Decimal("3622.29")
+        # potential profit stays R-based: 13 x 35.03 / 14.67
+        assert Decimal(data["potential_profit"]) == Decimal("31.04")
+
+    def test_without_contract_size_keeps_legacy_formula(self, client: TestClient, db_session: Session):
+        resp = self._open_gold(client, db_session, None)
+
+        assert resp.status_code == 201
+        assert Decimal(resp.json()["size_info"]["units_or_lots"]) == Decimal("0.89")
 
 
 # ── Tests: P3-7 Risk Guard ────────────────────────────────────────────────────
