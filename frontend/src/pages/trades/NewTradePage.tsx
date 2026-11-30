@@ -1292,7 +1292,12 @@ export function NewTradePage() {
     return riskPct ? Number(riskPct) : profileRisk
   }, [riskSyncDir, riskAmt, riskPct, capital, profileRisk])
 
-  const calc = useRiskCalc({ capital, risk_pct: effectiveRisk, entry: entryNum, stop_loss: slNum })
+  const cfdContractSize = isCFD && instrument?.contract_size ? Number(instrument.contract_size) : null
+  const calc = useRiskCalc({
+    capital, risk_pct: effectiveRisk, entry: entryNum, stop_loss: slNum,
+    contract_size: cfdContractSize,
+    min_lot: isCFD && instrument?.min_lot ? Number(instrument.min_lot) : null,
+  })
 
   // ── SL distance ───────────────────────────────────────────────────────────
   const slDistancePts = useMemo(() => {
@@ -1480,10 +1485,10 @@ export function NewTradePage() {
   const marginCalculated = useMemo((): number | null => {
     if (!isCFD) return null
     if (calc.lot_size == null || entryNum == null) return null
-    const brokerLeverage = instrument?.max_leverage ?? 1
-    const cfNotional = calc.lot_size * entryNum
+    const brokerLeverage = instrument?.max_leverage ?? 100
+    const cfNotional = calc.lot_size * (cfdContractSize ?? 1) * entryNum
     return cfNotional / brokerLeverage
-  }, [isCFD, calc.lot_size, entryNum, instrument?.max_leverage])
+  }, [isCFD, calc.lot_size, entryNum, instrument?.max_leverage, cfdContractSize])
 
   const cfdMaintenanceMargin = isCFD && marginCalculated != null
     ? marginCalculated * 0.5 : null
@@ -1523,8 +1528,8 @@ export function NewTradePage() {
     // Est. profit: only positive when TP is on the correct side.
     // If TP is on wrong side the formula would still produce a positive number
     // (Math.abs) — so we gate it behind tpSideOk.
-    const profit = (qty == null || tpN == null || entryNum == null || !tpSideOk) ? null
-      : qty * Math.abs(tpN - entryNum)
+    const profit = (calc.units == null || tpN == null || entryNum == null || !tpSideOk) ? null
+      : calc.units * (pct / 100) * Math.abs(tpN - entryNum)
 
     // R:R = |tp - entry| / |entry - sl|
     const rr = (tpN == null || slDistancePts == null || slDistancePts === 0 || entryNum == null || !tpSideOk) ? null
@@ -2471,7 +2476,7 @@ export function NewTradePage() {
                     {fmt(marginDisplay)} {ccy}
                   </span>
                   <span className="text-[10px] text-slate-500">
-                    {instrument?.max_leverage ? `÷ ×${instrument.max_leverage} leverage` : '—'}
+                    {`÷ ×${instrument?.max_leverage ?? 100} leverage${instrument?.max_leverage ? '' : ' (assumed)'}`}
                   </span>
                 </div>
                 <div className="flex flex-col">
@@ -2511,7 +2516,9 @@ export function NewTradePage() {
               <CalcPill
                 label={isCFD ? 'Lot size (total)' : 'Position size'}
                 value={calc.lot_size != null ? fmt(calc.lot_size, isCFD ? 2 : 4) : '—'}
-                sub={isCFD ? 'lots' : `units${notional != null ? ` · ${fmt(notional)} ${ccy}` : ''}`}
+                sub={isCFD
+                  ? (calc.lot_risk != null ? `lots · real risk ${fmt(calc.lot_risk)} ${ccy}` : 'lots')
+                  : `units${notional != null ? ` · ${fmt(notional)} ${ccy}` : ''}`}
                 color={isCFD ? 'blue' : 'default'}
               />
               {/* Crypto: margin REQUIRED by the broker = notional / leverage. This is the minimum you must deposit. */}
