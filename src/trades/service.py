@@ -494,11 +494,14 @@ def _attach_size_info(trade: Trade, size_info: TradeSizeResult) -> TradeOut:
     return _trade_to_out(trade, size_info)
 
 
-def _sync_trade_strategies(db: Session, trade: Trade, strategy_ids: list[int]) -> None:
+def _sync_trade_strategies(
+    db: Session, trade: Trade, strategy_ids: list[int], already_linked: set[int] | None = None
+) -> None:
     """
     Replace the full set of trade_strategies links for a trade.
 
-    - Validates each strategy_id exists in DB.
+    - Validates each strategy_id exists in DB (and is active, unless already linked
+      to the trade — an archived strategy can stay on a trade).
     - Deletes all existing links then inserts the new set.
     - Also keeps trade.strategy_id = strategy_ids[0] (compat with single-strategy FK).
     - strategy_ids=[] removes all links and sets strategy_id = None.
@@ -510,7 +513,7 @@ def _sync_trade_strategies(db: Session, trade: Trade, strategy_ids: list[int]) -
             .filter(Strategy.id.in_(strategy_ids), Strategy.status == "active")
             .all()
         )
-        found_ids = {r[0] for r in found}
+        found_ids = {r[0] for r in found} | (already_linked or set())
         missing = set(strategy_ids) - found_ids
         if missing:
             raise HTTPException(
@@ -584,35 +587,36 @@ def _wr_outcome(
     return pnl_r > 0
 
 
+def _apply_strategy_wr_delta(
+    db: Session, profile: Profile, strategy_ids: list[int], trades_delta: int, wins_delta: int
+) -> None:
+    """Add (or subtract) a trade outcome on the given strategies (counters never go below 0)."""
+    if not strategy_ids:
+        return
+    for strategy in db.query(Strategy).filter(Strategy.id.in_(strategy_ids)).all():
+        # Test profiles never update GLOBAL strategies (profile_id IS NULL) —
+        # those counters are shared across all profiles. Profile-specific
+        # strategies (already scoped to this test profile) are unaffected.
+        if profile.is_test and strategy.profile_id is None:
+            continue
+        strategy.trades_count = max(0, strategy.trades_count + trades_delta)
+        strategy.win_count = min(strategy.trades_count, max(0, strategy.win_count + wins_delta))
+
+
+def _linked_strategy_ids(db: Session, trade_id: int) -> list[int]:
+    rows = db.query(TradeStrategy.strategy_id).filter(TradeStrategy.trade_id == trade_id).all()
+    return [r[0] for r in rows]
+
+
 def _apply_wr_delta(
     db: Session, trade: Trade, profile: Profile, trades_delta: int, wins_delta: int
 ) -> None:
     """Add (or subtract) a trade outcome on the profile + ALL linked strategies."""
     profile.trades_count += trades_delta
     profile.win_count += wins_delta
-
-    # Fetch all strategy IDs from the junction table (many-to-many).
-    rows = (
-        db.query(TradeStrategy.strategy_id)
-        .filter(TradeStrategy.trade_id == trade.id)
-        .all()
+    _apply_strategy_wr_delta(
+        db, profile, _linked_strategy_ids(db, trade.id), trades_delta, wins_delta
     )
-    linked_ids = [r[0] for r in rows]
-
-    if linked_ids:
-        strategies = (
-            db.query(Strategy)
-            .filter(Strategy.id.in_(linked_ids))
-            .all()
-        )
-        for strategy in strategies:
-            # Test profiles never update GLOBAL strategies (profile_id IS NULL) —
-            # those counters are shared across all profiles. Profile-specific
-            # strategies (already scoped to this test profile) are unaffected.
-            if profile.is_test and strategy.profile_id is None:
-                continue
-            strategy.trades_count += trades_delta
-            strategy.win_count += wins_delta
 
 
 def reclassify_wr_stats(
@@ -1030,13 +1034,190 @@ def get_trade(db: Session, trade_id: int) -> TradeOut:
     return out
 
 
+def _json_value(value: object) -> object:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+def _log_edit(trade: Trade, field: str, old: object, new: object, reason: str | None) -> None:
+    """Append a manual-correction entry to trade.edit_history (reassigned so JSONB change is seen)."""
+    entry = {
+        "at": datetime.utcnow().isoformat(),
+        "field": field,
+        "old": _json_value(old),
+        "new": _json_value(new),
+        "reason": reason,
+    }
+    trade.edit_history = [*(trade.edit_history or []), entry]
+
+
+def _requested_strategy_ids(data: TradeUpdate) -> list[int] | None:
+    """Strategy list asked by the client (strategy_ids wins over legacy strategy_id), or None."""
+    fields = data.model_fields_set
+    if "strategy_ids" in fields and data.strategy_ids is not None:
+        return list(dict.fromkeys(data.strategy_ids))
+    if "strategy_id" in fields:
+        return [data.strategy_id] if data.strategy_id is not None else []
+    return None
+
+
+# Fields editable on a closed trade without side-effect on capital / stats
+_CLOSED_PLAIN_FIELDS = {
+    "close_notes",
+    "close_screenshot_urls",
+    "notes",
+    "session_tag",
+    "confidence_score",
+    "analyzed_timeframe",
+    "entry_screenshot_urls",
+    "structured_notes",
+}
+# Closed-only corrections (logged in edit_history)
+_CLOSED_CORRECTION_FIELDS = {
+    "realized_pnl",
+    "closed_at",
+    "entry_date",
+    "pair",
+    "instrument_id",
+    "direction",
+    "edit_reason",
+    "strategy_id",
+    "strategy_ids",
+}
+
+
+def _update_closed_trade(db: Session, trade: Trade, data: TradeUpdate) -> None:
+    """
+    Post-trade corrections on a closed trade (caller commits).
+
+    - Plain fields (notes, tags, screenshots…) are applied directly.
+    - strategy_ids: links replaced and win-rate counters of removed/added strategies re-balanced.
+    - realized_pnl: capital, last closed position and win-rate stats re-balanced;
+      refused when the PnL was reconciled with Kraken.
+    - pair / instrument_id / direction / dates: typo fixes, PnL is NOT recomputed.
+    Every correction is appended to trade.edit_history.
+    """
+    fields = data.model_fields_set
+    rejected = fields - _CLOSED_PLAIN_FIELDS - _CLOSED_CORRECTION_FIELDS
+    if rejected:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Cannot update structural fields on a closed trade: "
+                f"{', '.join(sorted(rejected))}."
+            ),
+        )
+
+    reason = data.edit_reason
+    profile = db.query(Profile).filter(Profile.id == trade.profile_id).first()
+
+    for field in _CLOSED_PLAIN_FIELDS & fields:
+        setattr(trade, field, getattr(data, field))
+
+    # ── Dates ─────────────────────────────────────────────────────────────
+    new_entry_date = data.entry_date if "entry_date" in fields and data.entry_date else None
+    new_closed_at = data.closed_at if "closed_at" in fields and data.closed_at else None
+    eff_entry = new_entry_date or trade.entry_date
+    eff_closed = new_closed_at or trade.closed_at
+    if eff_closed is not None and eff_entry > eff_closed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="entry_date must be before closed_at.",
+        )
+    if new_entry_date is not None and new_entry_date != trade.entry_date:
+        _log_edit(trade, "entry_date", trade.entry_date, new_entry_date, reason)
+        trade.entry_date = new_entry_date
+    if new_closed_at is not None and new_closed_at != trade.closed_at:
+        _log_edit(trade, "closed_at", trade.closed_at, new_closed_at, reason)
+        trade.closed_at = new_closed_at
+
+    # ── Pair / instrument / direction (no PnL recompute) ──────────────────
+    if "instrument_id" in fields and data.instrument_id is not None:
+        instrument = _get_instrument_or_422(db, data.instrument_id)
+        if profile is not None:
+            _validate_instrument_broker(instrument, profile)
+        if instrument.id != trade.instrument_id:
+            _log_edit(trade, "instrument_id", trade.instrument_id, instrument.id, reason)
+            trade.instrument_id = instrument.id
+        if "pair" not in fields:
+            data.pair = instrument.symbol
+    if data.pair is not None:
+        new_pair = data.pair.strip()
+        if new_pair and new_pair != trade.pair:
+            _log_edit(trade, "pair", trade.pair, new_pair, reason)
+            trade.pair = new_pair
+    if data.direction is not None:
+        new_direction = data.direction.lower()
+        if new_direction != trade.direction:
+            _log_edit(trade, "direction", trade.direction, new_direction, reason)
+            trade.direction = new_direction
+
+    # ── Strategies (win-rate counters follow the trade outcome) ───────────
+    new_ids = _requested_strategy_ids(data)
+    if new_ids is not None:
+        old_ids = _linked_strategy_ids(db, trade.id)
+        if set(old_ids) != set(new_ids):
+            _sync_trade_strategies(db, trade, new_ids, already_linked=set(old_ids))
+            if profile is not None:
+                outcome = _wr_outcome(
+                    trade.realized_pnl, trade.risk_amount, profile.min_pnl_pct_for_stats
+                )
+                if outcome is not None:
+                    wins = 1 if outcome else 0
+                    _apply_strategy_wr_delta(
+                        db, profile, list(set(old_ids) - set(new_ids)), -1, -wins
+                    )
+                    _apply_strategy_wr_delta(
+                        db, profile, list(set(new_ids) - set(old_ids)), 1, wins
+                    )
+            _log_edit(trade, "strategy_ids", old_ids, new_ids, reason)
+        else:
+            # Same set, possibly a new primary strategy — keep the FK in sync, no stats impact
+            trade.strategy_id = new_ids[0] if new_ids else None
+
+    # ── Realized PnL (capital + win-rate re-balance) ──────────────────────
+    if "realized_pnl" in fields and data.realized_pnl is not None:
+        if trade.pnl_source == "kraken":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="realized_pnl was reconciled with Kraken and cannot be edited manually.",
+            )
+        old_pnl = trade.realized_pnl or Decimal("0.00")
+        new_pnl = data.realized_pnl.quantize(Decimal("0.01"))
+        delta = new_pnl - old_pnl
+        if delta != 0:
+            if profile is not None and profile.capital_current + delta <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="This PnL would bring the profile capital to zero or below.",
+                )
+            booked = sorted(
+                (p for p in trade.positions if p.realized_pnl is not None),
+                key=lambda p: p.position_number,
+            )
+            if booked:
+                last_pnl = booked[-1].realized_pnl or Decimal("0.00")
+                booked[-1].realized_pnl = (last_pnl + delta).quantize(Decimal("0.01"))
+            trade.realized_pnl = new_pnl
+            if profile is not None:
+                profile.capital_current = (profile.capital_current + delta).quantize(
+                    Decimal("0.01")
+                )
+                reclassify_wr_stats(db, trade, profile, old_pnl)
+            trade.pnl_source = "manual"
+            _log_edit(trade, "realized_pnl", old_pnl, new_pnl, reason)
+
+
 def update_trade(db: Session, trade_id: int, data: TradeUpdate) -> TradeOut:
     """
     Partial update for a trade.
 
     Always allowed (pending / open / partial):
-        stop_loss, strategy_id, notes, confidence_score, session_tag,
-        analyzed_timeframe, entry_screenshot_urls
+        stop_loss, strategy_id / strategy_ids, notes, confidence_score, session_tag,
+        analyzed_timeframe, entry_screenshot_urls, structured_notes, entry_date
 
     Always allowed (including closed):
         close_notes, close_screenshot_urls
@@ -1046,37 +1227,30 @@ def update_trade(db: Session, trade_id: int, data: TradeUpdate) -> TradeOut:
         entry_price      — recalculates risk_amount, lot sizes, potential_profit
         amend_positions  — replaces all TP positions
 
-    Closed trades can ONLY update close_notes / notes / close_screenshot_urls.
+    Closed trades: see _update_closed_trade (strategies, PnL, pair, direction, dates…).
+    realized_pnl / closed_at / pair / instrument_id / direction are closed-only.
     """
     trade = _get_trade_or_404(db, trade_id)
 
-    # ── Fields allowed on closed trades (post-trade review) ──────────────
-    # notes is also editable on closed trades (late entry rationale fix).
-    closed_allowed = {"close_notes", "close_screenshot_urls", "notes"}
-
     if trade.status == "closed":
-        # Reject structural field changes on closed trades
-        structural_fields = (
-            data.model_fields_set
-            - closed_allowed
-            - {"entry_price", "amend_positions"}  # handled below
-        )
-        if structural_fields:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    f"Cannot update structural fields on a closed trade: "
-                    f"{', '.join(sorted(structural_fields))}. "
-                    "Only close_notes, notes and close_screenshot_urls are editable."
-                ),
-            )
-        for field in closed_allowed:
-            if field in data.model_fields_set:
-                setattr(trade, field, getattr(data, field))
+        _update_closed_trade(db, trade, data)
         db.commit()
         return _reload_and_out(db, trade_id)
 
-    for field in closed_allowed:
+    closed_only = data.model_fields_set & {
+        "realized_pnl",
+        "closed_at",
+        "pair",
+        "instrument_id",
+        "direction",
+    }
+    if closed_only:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{', '.join(sorted(closed_only))} can only be edited on a closed trade.",
+        )
+
+    for field in ("close_notes", "close_screenshot_urls"):
         if field in data.model_fields_set:
             setattr(trade, field, getattr(data, field))
 
@@ -1097,12 +1271,13 @@ def update_trade(db: Session, trade_id: int, data: TradeUpdate) -> TradeOut:
     # ── Apply simple scalar fields ────────────────────────────────────────
     simple_fields = {
         "stop_loss",
-        "strategy_id",
         "notes",
         "confidence_score",
         "session_tag",
         "analyzed_timeframe",
         "entry_screenshot_urls",
+        "structured_notes",
+        "entry_date",
         "leverage",
         "margin_used",
     }
@@ -1119,9 +1294,12 @@ def update_trade(db: Session, trade_id: int, data: TradeUpdate) -> TradeOut:
             )
         trade.runner_trailing_pct = data.runner_trailing_pct
 
-    # ── Multi-strategy sync ───────────────────────────────────────────────
-    if "strategy_ids" in data.model_fields_set and data.strategy_ids is not None:
-        _sync_trade_strategies(db, trade, data.strategy_ids)
+    # ── Multi-strategy sync (junction table is the source of truth) ───────
+    requested_ids = _requested_strategy_ids(data)
+    if requested_ids is not None:
+        _sync_trade_strategies(
+            db, trade, requested_ids, already_linked=set(_linked_strategy_ids(db, trade.id))
+        )
 
     # ── Recalculate risk when SL changed (open/partial) ───────────────────
     if "stop_loss" in data.model_fields_set and not amend_entry:

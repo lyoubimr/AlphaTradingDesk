@@ -8,6 +8,7 @@ import { StatCard } from '../../components/ui/StatCard'
 import { useProfile } from '../../context/ProfileContext'
 import { tradesApi, strategiesApi, investmentApi } from '../../lib/api'
 import { cn } from '../../lib/cn'
+import { QuickStrategyEdit } from '../../components/trades/QuickStrategyEdit'
 import type { TradeListItem, Strategy, SpotTradeOut, SpotTradeClose } from '../../types/api'
 
 // ── Status badge ──────────────────────────────────────────────────────────
@@ -253,10 +254,17 @@ export function TradesPage() {
   useEffect(() => { fetchTrades() }, [fetchTrades])
 
   // Load strategies (global + profile) to resolve names in trade rows
-  useEffect(() => {
+  const reloadStrategies = useCallback(() => {
     if (!activeProfile) { setStrategies([]); return }
     strategiesApi.list(activeProfile.id).then(setStrategies).catch(() => setStrategies([]))
   }, [activeProfile])
+  useEffect(() => { reloadStrategies() }, [reloadStrategies])
+
+  // After an inline strategy edit: patch the row, refresh strategy win-rate counters
+  const handleStrategiesSaved = useCallback((tradeId: number, ids: number[], primaryId: number | null) => {
+    setTrades((prev) => prev.map((t) => (t.id === tradeId ? { ...t, strategy_ids: ids, strategy_id: primaryId } : t)))
+    reloadStrategies()
+  }, [reloadStrategies])
 
   async function handleCancel(tradeId: number) {
     if (!confirm('Cancel this LIMIT order? It will be marked as cancelled with no capital or win-rate impact.')) return
@@ -631,7 +639,7 @@ export function TradesPage() {
                       ) : null}
                     </div>
                     {/* strategy chips + reviewed badge */}
-                    {(t.strategy_ids && t.strategy_ids.length > 0 || t.is_reviewed) && (
+                    {(t.strategy_ids && t.strategy_ids.length > 0 || t.is_reviewed || t.status !== 'cancelled') && (
                       <div className="flex flex-wrap items-center gap-1 mt-1.5">
                         {t.strategy_ids && t.strategy_ids.map((sid) => {
                           const s = strategyMap.get(sid)
@@ -642,6 +650,16 @@ export function TradesPage() {
                             </span>
                           )
                         })}
+                        {t.status !== 'cancelled' && (
+                          <span onClick={(e) => e.stopPropagation()}>
+                            <QuickStrategyEdit
+                              tradeId={t.id}
+                              value={t.strategy_ids ?? []}
+                              strategies={strategies}
+                              onSaved={(ids, primary) => handleStrategiesSaved(t.id, ids, primary)}
+                            />
+                          </span>
+                        )}
                         {t.is_reviewed && (
                           <span
                             className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-[10px] font-medium text-emerald-400"
@@ -805,9 +823,9 @@ export function TradesPage() {
 
                         {/* Strategy badges */}
                         <td className="px-4 py-2.5">
-                          {t.strategy_ids && t.strategy_ids.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {t.strategy_ids.map((sid) => {
+                          <div className="flex flex-wrap items-center gap-1">
+                            {t.strategy_ids && t.strategy_ids.length > 0 ? (
+                              t.strategy_ids.map((sid) => {
                                 const s = strategyMap.get(sid)
                                 return (
                                   <span key={sid}
@@ -817,11 +835,19 @@ export function TradesPage() {
                                     {s?.name ?? `#${sid}`}
                                   </span>
                                 )
-                              })}
-                            </div>
-                          ) : (
-                            <span className="text-slate-700 text-[10px]">—</span>
-                          )}
+                              })
+                            ) : (
+                              <span className="text-slate-700 text-[10px]">—</span>
+                            )}
+                            {t.status !== 'cancelled' && (
+                              <QuickStrategyEdit
+                                tradeId={t.id}
+                                value={t.strategy_ids ?? []}
+                                strategies={strategies}
+                                onSaved={(ids, primary) => handleStrategiesSaved(t.id, ids, primary)}
+                              />
+                            )}
+                          </div>
                         </td>
 
                         {/* P&L + TP hits */}

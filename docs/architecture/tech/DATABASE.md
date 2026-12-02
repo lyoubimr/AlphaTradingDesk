@@ -720,7 +720,11 @@ ALTER TABLE trades ADD COLUMN market_analysis_session_id BIGINT
 ALTER TABLE trades ADD COLUMN leverage               DECIMAL(10, 2);    -- Crypto: editable leverage
 ALTER TABLE trades ADD COLUMN current_risk           DECIMAL(20, 2);    -- Live: recalculated on BE/partial close
 ALTER TABLE trades ADD COLUMN session_tag            VARCHAR(20);       -- 'asia','london','new_york','overlap'
-    -- auto-tagged at entry UTC time — never manually entered
+    -- auto-tagged at entry UTC time — editable afterwards (also on closed trades)
+ALTER TABLE trades ADD COLUMN edit_history           JSONB;             -- p8017: audit of manual corrections on closed trades
+    -- [{"at": ISO, "field": "realized_pnl|pair|direction|entry_date|closed_at|strategy_ids|instrument_id",
+    --   "old": ..., "new": ..., "reason": str|null}]
+    -- realized_pnl edits set pnl_source='manual' (refused when pnl_source='kraken')
 ```
 
 ---

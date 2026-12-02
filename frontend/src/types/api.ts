@@ -373,6 +373,17 @@ export interface TradeOut extends TradeListItem {
   fees_paid: string | null
   funding_paid: string | null
   pnl_source: string | null
+  /** Manual corrections made after close (PnL, pair, direction, dates, strategies) */
+  edit_history: TradeEditLogEntry[] | null
+  structured_notes: Record<string, unknown> | null
+}
+
+export interface TradeEditLogEntry {
+  at: string
+  field: string
+  old: unknown
+  new: unknown
+  reason: string | null
 }
 
 export interface TradeClose {
@@ -412,6 +423,17 @@ export interface TradeUpdate {
   // Pending-only: amend the LIMIT order before it triggers
   entry_price?: string | null
   amend_positions?: TradePosition[] | null
+  // Any status
+  entry_date?: string | null
+  structured_notes?: Record<string, unknown> | null
+  // Closed-only corrections (logged in edit_history, 422 on non-closed trades)
+  /** Final PnL override — capital + win rate are re-balanced. Refused once Kraken-reconciled. */
+  realized_pnl?: string | null
+  closed_at?: string | null
+  pair?: string | null
+  instrument_id?: number | null
+  direction?: 'long' | 'short' | null
+  edit_reason?: string | null
 }
 
 export type ReviewOutcome = 'poor' | 'could_do_better' | 'well_executed' | 'excellent'
