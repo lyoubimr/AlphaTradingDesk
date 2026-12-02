@@ -18,6 +18,8 @@ import {
 } from 'lucide-react'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { TradeReviewPanel, type StrategyRef } from '../../components/trades/TradeReviewPanel'
+import { StrategyPicker } from '../../components/trades/StrategyPicker'
+import { EditClosedTradeModal } from '../../components/trades/EditClosedTradeModal'
 import { tradesApi, strategiesApi, automationApi } from '../../lib/api'
 import { KrakenOrdersPanel } from '../../components/automation/KrakenOrdersPanel'
 import { cn } from '../../lib/cn'
@@ -417,11 +419,13 @@ function SnapshotGallery({
 
 const TIMEFRAMES = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1']
 
-function EditTradeModal({ trade, onClose, onSuccess }: {
+function EditTradeModal({ trade, strategies, onClose, onSuccess }: {
   trade: TradeOut
+  strategies: Strategy[]
   onClose: () => void
   onSuccess: (updated: TradeOut) => void
 }) {
+  const [strategyIds, setStrategyIds] = useState<number[]>(trade.strategy_ids ?? [])
   const [sl, setSl]           = useState(trade.stop_loss?.toString() ?? '')
   const [tf, setTf]           = useState(trade.analyzed_timeframe ?? '')
   const [conf, setConf]       = useState(trade.confidence_score?.toString() ?? '')
@@ -487,6 +491,10 @@ function EditTradeModal({ trade, onClose, onSuccess }: {
         confidence_score:   conf !== '' ? parseInt(conf) : undefined,
         leverage:           leverage !== '' ? Number(leverage) : undefined,
         margin_used:        marginUsed !== '' ? Number(marginUsed) : undefined,
+      }
+      const initialIds = trade.strategy_ids ?? []
+      if (strategyIds.length !== initialIds.length || strategyIds.some((id) => !initialIds.includes(id))) {
+        payload.strategy_ids = strategyIds
       }
       // Pending-only: amend entry + positions
       if (isPending) {
@@ -657,6 +665,12 @@ function EditTradeModal({ trade, onClose, onSuccess }: {
               )}
             </p>
           )}
+        </div>
+
+        {/* ── Strategies ─────────────────────────────────────────────── */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-slate-400">Strategies</label>
+          <StrategyPicker strategies={strategies} value={strategyIds} onChange={setStrategyIds} />
         </div>
 
         {/* ── Timeframe ──────────────────────────────────────────────── */}
@@ -1464,9 +1478,19 @@ export function TradeDetailPage() {
           onSuccess={(updated) => { setTrade(updated); setShowCloseAll(false); setCloseNotesValue(updated.close_notes ?? '') }}
         />
       )}
-      {showEditTrade && (
+      {showEditTrade && !isClosed && (
         <EditTradeModal
           trade={trade}
+          strategies={strategies}
+          onClose={() => setShowEditTrade(false)}
+          onSuccess={(updated) => { setTrade(updated); setShowEditTrade(false) }}
+        />
+      )}
+      {showEditTrade && isClosed && (
+        <EditClosedTradeModal
+          trade={trade}
+          strategies={strategies}
+          brokerId={activeProfile?.broker_id ?? null}
           onClose={() => setShowEditTrade(false)}
           onSuccess={(updated) => { setTrade(updated); setShowEditTrade(false) }}
         />
@@ -1592,11 +1616,11 @@ export function TradeDetailPage() {
                 </>
               )}
 
-              {/* Edit — available for pending / open / partial */}
-              {!isReadOnly && !isClosed && (
+              {/* Edit — available for every non-cancelled status (closed → corrections modal) */}
+              {!isReadOnly && (
                 <button type="button" onClick={() => setShowEditTrade(true)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-700 border border-surface-600 text-xs text-slate-400 hover:text-brand-300 hover:border-brand-500/40 transition-colors"
-                  title="Edit stop-loss, timeframe, confidence">
+                  title={isClosed ? 'Edit strategies, PnL, dates, pair, direction' : 'Edit stop-loss, strategies, timeframe, confidence'}>
                   <SlidersHorizontal size={11} />
                   Edit
                 </button>
@@ -2257,6 +2281,24 @@ export function TradeDetailPage() {
               />
             )}
         </Section>
+
+        {/* ── Manual corrections (closed trades) ─────────────────────── */}
+        {trade.edit_history && trade.edit_history.length > 0 && (
+          <Section title="🛠 Edit history">
+            {[...trade.edit_history].reverse().map((e, i) => (
+              <InfoRow
+                key={`${e.at}-${i}`}
+                label={`${fmtDate(e.at)} · ${e.field}`}
+                value={
+                  <span className="text-[11px] font-mono text-slate-300">
+                    {JSON.stringify(e.old)} → {JSON.stringify(e.new)}
+                    {e.reason && <span className="font-sans text-slate-500"> — {e.reason}</span>}
+                  </span>
+                }
+              />
+            ))}
+          </Section>
+        )}
 
       </div>
     </div>

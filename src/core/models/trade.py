@@ -256,6 +256,10 @@ class Trade(Base):
     #         "tags": [str], "note": str|null}
     post_trade_review: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
+    # Audit trail of manual corrections made after close (PnL, pair, direction, dates,
+    # strategies). JSONB list: [{"at": ISO, "field": str, "old": any, "new": any, "reason": str|null}]
+    edit_history: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()

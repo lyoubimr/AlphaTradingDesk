@@ -201,6 +201,13 @@ class TradeUpdate(BaseModel):
         close_notes, close_screenshot_urls
         (post-trade review — always editable)
 
+    Closed trades also accept (corrections, logged in edit_history):
+        strategy_ids, session_tag, confidence_score, analyzed_timeframe,
+        entry_screenshot_urls, structured_notes, entry_date, closed_at,
+        realized_pnl, pair / instrument_id / direction, edit_reason
+        realized_pnl / closed_at / pair / instrument_id / direction are rejected
+        (422) on non-closed trades.
+
     Fields only available for 'pending' trades (LIMIT not yet triggered):
         entry_price — recalculates risk_amount, lot sizes, potential_profit
         amend_positions — replace all TP targets (same validation as TradeOpen)
@@ -235,6 +242,22 @@ class TradeUpdate(BaseModel):
     # ── pending-only amendments ───────────────────────────────────────────
     entry_price: Decimal | None = Field(default=None, gt=0)
     amend_positions: list[PositionIn] | None = None  # replaces ALL positions if set
+
+    # ── any status ────────────────────────────────────────────────────────
+    entry_date: datetime | None = None
+    structured_notes: dict | None = None
+
+    # ── closed-only corrections (422 on non-closed trades) ────────────────
+    # realized_pnl: manual override of the final PnL. Capital, win-rate stats and
+    #   the last closed position are re-balanced. Refused once reconciled with Kraken.
+    # pair / instrument_id / direction: typo fixes — the PnL is NOT recomputed.
+    realized_pnl: Decimal | None = None
+    closed_at: datetime | None = None
+    pair: str | None = Field(default=None, min_length=1, max_length=20)
+    instrument_id: int | None = None
+    direction: Direction | None = None
+    # Free-text reason stored in edit_history for the corrections above
+    edit_reason: str | None = Field(default=None, max_length=500)
 
 
 # ── Full close ────────────────────────────────────────────────────────────────
@@ -359,6 +382,8 @@ class TradeOut(BaseModel):
     close_notes: str | None = None
     close_screenshot_urls: list[str] | None = None
     post_trade_review: dict | None = None
+    structured_notes: dict | None = None
+    edit_history: list[dict] | None = None
 
     positions: list[PositionOut] = []
 

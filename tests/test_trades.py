@@ -444,6 +444,124 @@ class TestUpdateTrade:
         assert resp2.status_code == 200
         assert resp2.json()["close_notes"] == "post-review"
 
+    def test_can_attach_strategy_to_closed_trade_and_rebalance_wr(
+        self, client: TestClient, db_session: Session
+    ):
+        """Linking a strategy after close adds the trade to its win-rate counters."""
+        broker = _make_broker(db_session, name="ClosedStratBroker")
+        inst = _make_instrument(db_session, broker)
+        profile = _make_profile(db_session, broker)
+        strat_a = _make_strategy(db_session, profile, name="A")
+        strat_b = _make_strategy(db_session, profile, name="B")
+
+        r = client.post("/api/trades", json=_open_payload(profile, inst))
+        trade_id = r.json()["id"]
+        client.post(f"/api/trades/{trade_id}/close", json={"exit_price": "51000"})  # win
+
+        resp = client.put(f"/api/trades/{trade_id}", json={"strategy_ids": [strat_a.id]})
+        assert resp.status_code == 200
+        assert resp.json()["strategy_ids"] == [strat_a.id]
+        db_session.expire_all()
+        assert (strat_a.trades_count, strat_a.win_count) == (1, 1)
+
+        # Swap A → B: A loses the trade, B gains it
+        resp = client.put(f"/api/trades/{trade_id}", json={"strategy_ids": [strat_b.id]})
+        assert resp.status_code == 200
+        db_session.expire_all()
+        assert (strat_a.trades_count, strat_a.win_count) == (0, 0)
+        assert (strat_b.trades_count, strat_b.win_count) == (1, 1)
+        assert resp.json()["edit_history"][-1]["field"] == "strategy_ids"
+
+    def test_can_correct_realized_pnl_on_closed_trade(
+        self, client: TestClient, db_session: Session
+    ):
+        """PnL override re-balances capital, win rate and the last position."""
+        broker = _make_broker(db_session, name="ClosedPnlBroker")
+        inst = _make_instrument(db_session, broker)
+        profile = _make_profile(db_session, broker)
+        strat = _make_strategy(db_session, profile)
+
+        r = client.post(
+            "/api/trades", json={**_open_payload(profile, inst), "strategy_ids": [strat.id]}
+        )
+        trade_id = r.json()["id"]
+        closed = client.post(f"/api/trades/{trade_id}/close", json={"exit_price": "51000"}).json()
+        assert Decimal(closed["realized_pnl"]) == Decimal("200.00")
+        db_session.expire_all()
+        assert profile.capital_current == Decimal("10200.00")
+        assert (profile.trades_count, profile.win_count) == (1, 1)
+
+        resp = client.put(
+            f"/api/trades/{trade_id}",
+            json={"realized_pnl": "-150", "edit_reason": "fees missed"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert Decimal(data["realized_pnl"]) == Decimal("-150.00")
+        assert Decimal(data["positions"][0]["realized_pnl"]) == Decimal("-150.00")
+        assert data["pnl_source"] == "manual"
+        assert data["edit_history"][-1]["reason"] == "fees missed"
+        db_session.expire_all()
+        assert profile.capital_current == Decimal("9850.00")
+        assert (profile.trades_count, profile.win_count) == (1, 0)
+        assert (strat.trades_count, strat.win_count) == (1, 0)
+
+    def test_cannot_edit_pnl_reconciled_with_kraken(
+        self, client: TestClient, db_session: Session
+    ):
+        from src.core.models.trade import Trade
+
+        broker = _make_broker(db_session, name="ClosedKrakenBroker")
+        inst = _make_instrument(db_session, broker)
+        profile = _make_profile(db_session, broker)
+
+        r = client.post("/api/trades", json=_open_payload(profile, inst))
+        trade_id = r.json()["id"]
+        client.post(f"/api/trades/{trade_id}/close", json={"exit_price": "51000"})
+        db_session.query(Trade).filter(Trade.id == trade_id).update({"pnl_source": "kraken"})
+        db_session.flush()
+
+        resp = client.put(f"/api/trades/{trade_id}", json={"realized_pnl": "10"})
+        assert resp.status_code == 422
+
+    def test_closed_only_fields_rejected_on_open_trade(
+        self, client: TestClient, db_session: Session
+    ):
+        broker = _make_broker(db_session, name="OpenPnlBroker")
+        inst = _make_instrument(db_session, broker)
+        profile = _make_profile(db_session, broker)
+
+        r = client.post("/api/trades", json=_open_payload(profile, inst))
+        resp = client.put(f"/api/trades/{r.json()['id']}", json={"realized_pnl": "10"})
+        assert resp.status_code == 422
+
+    def test_can_fix_pair_direction_and_dates_on_closed_trade(
+        self, client: TestClient, db_session: Session
+    ):
+        broker = _make_broker(db_session, name="ClosedFixBroker")
+        inst = _make_instrument(db_session, broker)
+        inst2 = _make_instrument(db_session, broker, symbol="PF_ETHUSD")
+        profile = _make_profile(db_session, broker)
+
+        r = client.post("/api/trades", json=_open_payload(profile, inst))
+        trade_id = r.json()["id"]
+        client.post(f"/api/trades/{trade_id}/close", json={"exit_price": "51000"})
+
+        resp = client.put(
+            f"/api/trades/{trade_id}",
+            json={"instrument_id": inst2.id, "direction": "short", "session_tag": "london"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["pair"] == "PF_ETHUSD"
+        assert data["direction"] == "SHORT"
+        assert data["session_tag"] == "london"
+        assert {e["field"] for e in data["edit_history"]} == {"instrument_id", "pair", "direction"}
+
+        # closed_at before entry_date is refused
+        resp = client.put(f"/api/trades/{trade_id}", json={"closed_at": "2000-01-01T00:00:00"})
+        assert resp.status_code == 422
+
 
 # ── Tests: POST /api/trades/{id}/close ────────────────────────────────────────
 
