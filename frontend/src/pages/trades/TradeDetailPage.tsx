@@ -1097,7 +1097,7 @@ function PartialCloseModal({ trade, positionNumber, onClose, onSuccess }: {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-sm bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl p-6 space-y-4">
+      <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-200">
             Close TP#{positionNumber} — {displayPair(trade)}

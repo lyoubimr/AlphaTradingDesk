@@ -594,7 +594,7 @@ export function WatchlistsPage() {
           onClick={() => setShowGenerateModal(false)}
         >
           <div
-            className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 w-80 space-y-5 shadow-2xl"
+            className="bg-zinc-900 border border-zinc-700 rounded-xl p-6 w-80 max-w-[calc(100vw-2rem)] max-h-[90vh] overflow-y-auto space-y-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-sm font-semibold text-zinc-200">Generate Watchlist</h2>

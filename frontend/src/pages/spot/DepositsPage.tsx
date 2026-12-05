@@ -108,7 +108,7 @@ function DepositModal({ profileId, existing, onClose, onSaved }: DepositModalPro
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-md max-h-[90vh] overflow-y-auto overscroll-contain bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-700">
           <h2 className="text-sm font-semibold text-slate-100">
             {isEdit ? 'Edit entry' : 'Add deposit / withdrawal'}

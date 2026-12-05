@@ -30,7 +30,7 @@ export function StrategyPicker({ strategies, value, onChange }: Props) {
             type="button"
             onClick={() => toggle(s.id)}
             className={cn(
-              'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors',
+              'inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg border text-[11px] font-medium transition-colors',
               selected
                 ? 'bg-brand-600/25 border-brand-500/50 text-brand-300'
                 : 'bg-surface-700 border-surface-600 text-slate-400 hover:text-slate-200',
