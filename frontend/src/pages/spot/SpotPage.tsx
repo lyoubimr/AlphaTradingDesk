@@ -81,7 +81,7 @@ function OpenTradeModal({ profileId, onClose, onSaved }: OpenTradeModalProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-md max-h-[90vh] overflow-y-auto overscroll-contain bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-700">
           <h2 className="text-sm font-semibold text-slate-100">Open spot position</h2>
           <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-200 transition-colors p-1 rounded">
@@ -228,7 +228,7 @@ function CloseTradeModal({ trade, profileId, onClose, onSaved }: CloseTradeModal
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-sm bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-sm max-h-[90vh] overflow-y-auto overscroll-contain bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-700">
           <h2 className="text-sm font-semibold text-slate-100">Close {trade.pair}</h2>
           <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-200 transition-colors p-1 rounded">

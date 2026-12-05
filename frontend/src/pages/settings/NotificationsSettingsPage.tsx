@@ -1330,7 +1330,7 @@ export function NotificationsSettingsPage() {
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
           onClick={e => { if (e.target === e.currentTarget) setTemplateModalTf(null) }}
         >
-          <div className="w-full max-w-lg rounded-2xl bg-surface-800 border border-surface-600 shadow-2xl overflow-hidden">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto overscroll-contain rounded-2xl bg-surface-800 border border-surface-600 shadow-2xl">
             {/* Modal header */}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-surface-700">
               <div className="flex items-center gap-2">

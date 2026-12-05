@@ -101,7 +101,7 @@ function SpotCloseModal({ trade, profileId, onClose, onSaved }: SpotCloseModalPr
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-sm bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-sm max-h-[90vh] overflow-y-auto overscroll-contain bg-surface-800 rounded-2xl border border-surface-700 shadow-2xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-700">
           <h2 className="text-sm font-semibold text-slate-100">Close {trade.pair}</h2>
           <button type="button" onClick={onClose} className="text-slate-500 hover:text-slate-200 transition-colors p-1 rounded">
@@ -181,21 +181,23 @@ function deriveKPIs(trades: TradeListItem[], beThreshold: number) {
   const hasPnl = closed.length > 0 || trades.some((t) => t.booked_pnl)
   const sign = totalPnl >= 0 ? '+' : ''
 
-  // Avg R:R — uses scored trades (BE trades excluded)
-  const rrs = scoredClosed
-    .map(t => {
-      const pnl  = parseFloat(t.realized_pnl ?? '0')
-      const risk = parseFloat(t.risk_amount  ?? '0')
-      return risk > 0 ? pnl / risk : null
-    })
-    .filter((r): r is number => r !== null)
-  const avgRR     = rrs.length > 0 ? rrs.reduce((a, b) => a + b, 0) / rrs.length : null
-  const avgRRStr  = avgRR != null ? `${avgRR >= 0 ? '+' : ''}${avgRR.toFixed(2)}R` : '—'
-  const avgRRPos  = avgRR != null ? avgRR >= 0 : null
+  // Avg R:R — average R multiple of WINNING trades (BE excluded, losses are not a "reward").
+  // Expectancy (mean R over wins + losses) is kept as secondary info.
+  const toR = (t: TradeListItem): number | null => {
+    const pnl  = parseFloat(t.realized_pnl ?? '0')
+    const risk = parseFloat(t.risk_amount  ?? '0')
+    return risk > 0 ? pnl / risk : null
+  }
+  const winRs = wins.map(toR).filter((r): r is number => r !== null)
+  const allRs = scoredClosed.map(toR).filter((r): r is number => r !== null)
+  const avgRR     = winRs.length > 0 ? winRs.reduce((a, b) => a + b, 0) / winRs.length : null
+  const expectancy = allRs.length > 0 ? allRs.reduce((a, b) => a + b, 0) / allRs.length : null
+  const avgRRStr  = avgRR != null ? `+${avgRR.toFixed(2)}R` : '—'
+  const avgRRPos  = avgRR != null ? true : null
   const beCount   = closed.length - scoredClosed.length
-  const avgRRSub  = rrs.length > 0
-    ? `${scoredClosed.length} closed trade${scoredClosed.length > 1 ? 's' : ''}${beCount > 0 ? ` (${beCount} BE excluded)` : ''}`
-    : 'No closed trades'
+  const avgRRSub  = winRs.length > 0
+    ? `${winRs.length} win${winRs.length > 1 ? 's' : ''} / ${scoredClosed.length} closed${beCount > 0 ? ` (${beCount} BE excl.)` : ''}${expectancy != null ? ` · expectancy ${expectancy >= 0 ? '+' : ''}${expectancy.toFixed(2)}R` : ''}`
+    : closed.length > 0 ? 'No winning trades yet' : 'No closed trades'
 
   return {
     total:       trades.length,
@@ -398,7 +400,7 @@ export function TradesPage() {
             }
             sub={loading ? '' : kpis.avgRRSub}
             accent={kpis.avgRRPos === true ? 'bull' : kpis.avgRRPos === false ? 'bear' : 'neutral'}
-            info="Average realised R:R across closed trades. Computed as realized P&L ÷ initial risk per trade."
+            info="Average R multiple of your winning closed trades (realized P&L ÷ initial risk, break-even trades excluded). The sub-label also shows the expectancy: mean R over wins and losses."
           />
           <StatCard
             label="Total P&L"
