@@ -55,10 +55,14 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 def get_performance(
     profile_id: int,
     period: str = Query(default="30d", description="30d | 90d | 180d | all"),
+    scope: str = Query(
+        default="all",
+        description="all = every closed trade except break-even | disciplined = also excludes strategy_broken",
+    ),
     db: Session = Depends(get_db),
 ) -> PerformanceReport:
     """Compute and return the full performance report for a profile."""
-    return compute_performance_report(profile_id, period, db)
+    return compute_performance_report(profile_id, period, db, scope)
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────

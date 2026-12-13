@@ -11,6 +11,7 @@ import {
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useProfile } from '../../context/ProfileContext'
 import { profilesApi, brokersApi, reviewTagsApi } from '../../lib/api'
+import { accountPerformance } from '../../lib/performance'
 import type { CustomTagDef, ReviewTagsConfig } from '../../lib/api'
 import { EXECUTION_TAGS, PSYCHOLOGY_TAGS, MARKET_TAGS } from '../../components/trades/reviewTagDefs'
 import type { TagDef } from '../../components/trades/reviewTagDefs'
@@ -485,8 +486,12 @@ function ProfileCard({ profile, isActive, onSelect, onEdit, onDelete }: ProfileC
   const capitalStart = Number(profile.capital_start).toLocaleString('en-US', {
     minimumFractionDigits: 0, maximumFractionDigits: 0,
   })
-  const pnl = Number(profile.capital_current) - Number(profile.capital_start)
-  const pnlPct = ((pnl / Number(profile.capital_start)) * 100).toFixed(1)
+  const { pnl, pct: pnlPctNum } = accountPerformance(
+    Number(profile.capital_current),
+    Number(profile.capital_start),
+    Number(profile.total_deposited ?? 0),
+  )
+  const pnlPct = pnlPctNum.toFixed(1)
   const pnlPositive = pnl >= 0
 
   return (

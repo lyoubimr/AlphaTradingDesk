@@ -303,9 +303,33 @@ def list_deposits(profile_id: int, db: Session) -> list[Deposit]:
     )
 
 
+def _apply_deposit_delta(profile: Profile, delta: Decimal) -> None:
+    """Reflect a deposit change on capital_current (caller commits).
+
+    Spot: capital is a pure function of deposits + closed trades, recomputed afterwards.
+    Contracts: capital_current is maintained incrementally by trade closes, so the
+    deposit amount is added/removed directly (rejected if capital would reach zero).
+    """
+    if profile.account_type == "spot":
+        return
+    new_capital = (Decimal(str(profile.capital_current)) + delta).quantize(Decimal("0.01"))
+    if new_capital <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This operation would bring the profile capital to zero or below.",
+        )
+    profile.capital_current = new_capital
+
+
+def _finish_deposit_change(db: Session, profile: Profile) -> None:
+    db.commit()
+    if profile.account_type == "spot":
+        recompute_spot_capital(db, profile.id)
+
+
 def create_deposit(profile_id: int, data: DepositCreate, db: Session) -> Deposit:
     profile = _get_profile_or_404(db, profile_id)
-    _require_spot_profile(profile)  # Deposits are a spot-only concept
+    _apply_deposit_delta(profile, data.amount)
 
     deposit = Deposit(
         profile_id=profile_id,
@@ -316,10 +340,9 @@ def create_deposit(profile_id: int, data: DepositCreate, db: Session) -> Deposit
         notes=data.notes,
     )
     db.add(deposit)
-    db.commit()
+    db.flush()
+    _finish_deposit_change(db, profile)
     db.refresh(deposit)
-
-    recompute_spot_capital(db, profile_id)
     return deposit
 
 
@@ -327,7 +350,6 @@ def update_deposit(
     deposit_id: int, profile_id: int, data: DepositUpdate, db: Session
 ) -> Deposit:
     profile = _get_profile_or_404(db, profile_id)
-    _require_spot_profile(profile)
     deposit = (
         db.query(Deposit)
         .filter(Deposit.id == deposit_id, Deposit.profile_id == profile_id)
@@ -338,17 +360,19 @@ def update_deposit(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Deposit {deposit_id} not found for profile {profile_id}.",
         )
-    for field, value in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    if changes.get("amount") is not None:
+        _apply_deposit_delta(profile, changes["amount"] - deposit.amount)
+    for field, value in changes.items():
         setattr(deposit, field, value)
-    db.commit()
+    db.flush()
+    _finish_deposit_change(db, profile)
     db.refresh(deposit)
-    recompute_spot_capital(db, profile_id)
     return deposit
 
 
 def delete_deposit(deposit_id: int, profile_id: int, db: Session) -> None:
     profile = _get_profile_or_404(db, profile_id)
-    _require_spot_profile(profile)
     deposit = (
         db.query(Deposit)
         .filter(Deposit.id == deposit_id, Deposit.profile_id == profile_id)
@@ -359,9 +383,10 @@ def delete_deposit(deposit_id: int, profile_id: int, db: Session) -> None:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Deposit {deposit_id} not found for profile {profile_id}.",
         )
+    _apply_deposit_delta(profile, -deposit.amount)
     db.delete(deposit)
-    db.commit()
-    recompute_spot_capital(db, profile_id)
+    db.flush()
+    _finish_deposit_change(db, profile)
 
 
 # ── Portfolio summary ─────────────────────────────────────────────────────────

@@ -8,12 +8,15 @@ import { sessionTooltip } from '../../utils/sessionUtils'
 import type {
   PerformanceReport,
   AnalyticsSettingsOut,
+  AnalyticsScope,
   DirectionRow,
   WRByStat,
   TradeSummaryRow,
   StrategySessionRow,
 } from '../../types/api'
 import { SummaryKPIs } from './components/SummaryKPIs'
+import { RealityKPIs } from './components/RealityKPIs'
+import { RiskDiscipline, PlanAdherenceCard, TiltCard } from './components/DisciplineBlocks'
 import { EquityCurve } from './components/EquityCurve'
 import { DrawdownChart } from './components/DrawdownChart'
 import { WRBarChart } from './components/WRBarChart'
@@ -34,6 +37,11 @@ const PERIODS: { value: Period; label: string }[] = [
   { value: '90d', label: '90d' },
   { value: '180d', label: '6m' },
   { value: 'all', label: 'All' },
+]
+
+const SCOPES: { value: AnalyticsScope; label: string; tip: string }[] = [
+  { value: 'all', label: 'All trades', tip: 'Every closed trade except break-even — what really happened.' },
+  { value: 'disciplined', label: 'Disciplined', tip: 'Also removes trades flagged "strategy rules broken" — how the system performs when followed.' },
 ]
 
 /** Strip broker prefixes like PF_ from pair names */
@@ -498,6 +506,7 @@ function StrategySessionMatrix({ data, period }: { data: StrategySessionRow[]; p
 export function PerformancePage() {
   const { activeProfileId: profileId } = useProfile()
   const [period, setPeriod] = useState<Period>('all')
+  const [scope, setScope] = useState<AnalyticsScope>('all')
   const [report, setReport] = useState<PerformanceReport | null>(null)
   const [settings, setSettings] = useState<AnalyticsSettingsOut | null>(null)
   const [loading, setLoading] = useState(false)
@@ -510,7 +519,7 @@ export function PerformancePage() {
     setReport(null)  // reset so AIInsightPanel remounts with correct existing
     try {
       const [rep, cfg] = await Promise.all([
-        analyticsApi.getPerformance(profileId, period),
+        analyticsApi.getPerformance(profileId, period, scope),
         analyticsApi.getSettings(profileId),
       ])
       setReport(rep)
@@ -520,7 +529,7 @@ export function PerformancePage() {
     } finally {
       setLoading(false)
     }
-  }, [profileId, period])
+  }, [profileId, period, scope])
 
   useEffect(() => { void load() }, [load])
 
@@ -541,20 +550,41 @@ export function PerformancePage() {
           <h1 className="text-base font-semibold text-slate-100">Performance Analytics</h1>
           {loading && <span className="text-xs text-slate-600 ml-1">Refreshing…</span>}
         </div>
-        <div className="flex items-center gap-1 bg-surface-900 border border-surface-700 rounded-lg p-0.5">
-          {PERIODS.map(p => (
-            <button
-              key={p.value}
-              onClick={() => setPeriod(p.value)}
-              className={`px-3 py-1.5 text-xs rounded-md font-medium transition-colors ${
-                period === p.value
-                  ? 'bg-violet-700 text-white shadow'
-                  : 'text-slate-500 hover:text-slate-200'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="flex items-center gap-1 bg-surface-900 border border-surface-700 rounded-lg p-0.5"
+            title="Population used by the breakdown panels below (the account KPIs and curves never change)"
+          >
+            {SCOPES.map(s => (
+              <button
+                key={s.value}
+                onClick={() => setScope(s.value)}
+                title={s.tip}
+                className={`px-3 py-1.5 text-xs rounded-md font-medium transition-colors ${
+                  scope === s.value
+                    ? 'bg-emerald-700 text-white shadow'
+                    : 'text-slate-500 hover:text-slate-200'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1 bg-surface-900 border border-surface-700 rounded-lg p-0.5">
+            {PERIODS.map(p => (
+              <button
+                key={p.value}
+                onClick={() => setPeriod(p.value)}
+                className={`px-3 py-1.5 text-xs rounded-md font-medium transition-colors ${
+                  period === p.value
+                    ? 'bg-violet-700 text-white shadow'
+                    : 'text-slate-500 hover:text-slate-200'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -592,8 +622,12 @@ export function PerformancePage() {
             }
           />
 
-          {/* ── 2. KPI Summary ───────────────────────────────────────────── */}
-          <Section title="Key Metrics">
+          {/* ── 2. Account reality + disciplined KPIs ───────────────────── */}
+          <Section title="Account Reality" hint="all closed trades · break-even excluded">
+            <RealityKPIs kpi={report.kpi_all} disciplined={report.kpi} />
+          </Section>
+
+          <Section title="Key Metrics" hint="disciplined trades only (strategy rules respected)" defaultOpen={false}>
             <SummaryKPIs kpi={report.kpi} reviewRate={report.review_rate} />
             {report.direction_bias.length > 0 && (
               <div className="mt-3 pt-3 border-t border-surface-800">
@@ -601,6 +635,19 @@ export function PerformancePage() {
               </div>
             )}
           </Section>
+
+          {/* ── 2b. Discipline ───────────────────────────────────────────── */}
+          <Section title="Risk Sizing" hint="risk per trade vs account capital">
+            <RiskDiscipline data={report.risk_profile} />
+          </Section>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <Section title="Plan Adherence" hint="how trades ended vs SL / TP">
+              <PlanAdherenceCard data={report.plan_adherence} />
+            </Section>
+            <Section title="After a Loss" hint="behaviour & order of the day">
+              <TiltCard data={report.tilt} />
+            </Section>
+          </div>
 
           {/* ── 3. Volatility Correlation ─────────────────────────────────── */}
           <Section title="Volatility Correlation">
@@ -611,7 +658,7 @@ export function PerformancePage() {
           </Section>
 
           {/* ── 4. Top Strategies ─────────────────────────────────────────────── */}
-          <Section title="Top Strategies" hint="disciplined only">
+          <Section title="Top Strategies" hint={scope === 'disciplined' ? 'disciplined only' : 'all trades, break-even excluded'}>
             <WRBarChart data={report.wr_by_strategy} />
           </Section>
 

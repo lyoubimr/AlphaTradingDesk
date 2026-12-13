@@ -580,10 +580,11 @@ function PerformanceWidget({ trades, loading, error, beThreshold }: {
 function KpiBar({ trades, loading, profile }: {
   trades: TradeListItem[]
   loading: boolean
-  profile: { capital_current: string; capital_start: string; currency: string | null; max_concurrent_risk_pct: string; min_pnl_pct_for_stats: string }
+  profile: { capital_current: string; capital_start: string; total_deposited?: string; currency: string | null; max_concurrent_risk_pct: string; min_pnl_pct_for_stats: string }
 }) {
   const capital     = parseFloat(profile.capital_current)
   const capitalStart = parseFloat(profile.capital_start)
+  const totalDeposited = parseFloat(profile.total_deposited ?? '0')
   const maxRiskPct  = parseFloat(profile.max_concurrent_risk_pct)
   const currency    = profile.currency ?? 'USD'
 
@@ -596,9 +597,9 @@ function KpiBar({ trades, loading, profile }: {
     if (t.booked_pnl) return acc + pct(t.booked_pnl)
     return acc
   }, 0)
-  const capitalAdjusted = capitalStart + tradePnl
+  const capitalAdjusted = capitalStart + totalDeposited + tradePnl
   const pnlAmount = tradePnl
-  const pnlPct    = capitalStart > 0 ? (pnlAmount / capitalStart) * 100 : 0
+  const pnlPct    = capitalStart + totalDeposited > 0 ? (pnlAmount / (capitalStart + totalDeposited)) * 100 : 0
 
   // Include pending — their risk_amount is already committed against the budget
   const openTrades  = trades.filter((t) => t.status === 'open' || t.status === 'partial' || t.status === 'pending')
@@ -657,7 +658,7 @@ function KpiBar({ trades, loading, profile }: {
           </span>
         ) as unknown as string}
         accent="brand"
-        info="Portfolio balance = start + sum of all trade P&Ls (closed + partial booked). Same source of truth as the Trades page."
+        info="Portfolio balance = start + net deposits + sum of all trade P&Ls (closed + partial booked). The % excludes deposits (P&L ÷ start + deposits)."
       />
 
       {/* Today P&L */}
