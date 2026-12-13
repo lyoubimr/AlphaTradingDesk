@@ -772,9 +772,9 @@ export const automationApi = {
 // ── Analytics (Phase 6A) ──────────────────────────────────────────────────
 
 export const analyticsApi = {
-  /** GET /api/analytics/performance/{profileId}?period=30d */
-  getPerformance: (profileId: number, period = '30d'): Promise<PerformanceReport> =>
-    request(`/analytics/performance/${profileId}?period=${period}`),
+  /** GET /api/analytics/performance/{profileId}?period=30d&scope=all */
+  getPerformance: (profileId: number, period = '30d', scope = 'all'): Promise<PerformanceReport> =>
+    request(`/analytics/performance/${profileId}?period=${period}&scope=${scope}`),
 
   /** GET /api/analytics/settings/{profileId} */
   getSettings: (profileId: number): Promise<AnalyticsSettingsOut> =>

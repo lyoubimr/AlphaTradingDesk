@@ -34,14 +34,21 @@ from src.analytics.schemas import (
     DirectionRow,
     DrawdownPoint,
     EquityPoint,
+    KPIReality,
     KPISummary,
     PerformanceReport,
+    PlanAdherence,
     RepeatError,
     ReviewRateOut,
+    RiskBucket,
+    RiskPoint,
+    RiskProfile,
     RRScatterPoint,
     StrategySessionCell,
     StrategySessionRow,
     TagFrequency,
+    TiltReport,
+    TiltRow,
     TPHitRate,
     TradeSummaryRow,
     TradeTypeRow,
@@ -56,6 +63,9 @@ from src.risk_management.engine import _deep_merge
 logger = logging.getLogger(__name__)
 
 VALID_PERIODS = {"30d", "90d", "180d", "all"}
+# "all": every closed trade except break-even (account reality)
+# "disciplined": additionally excludes trades flagged strategy_broken
+VALID_SCOPES = {"all", "disciplined"}
 
 
 def _period_cutoff(period: str) -> datetime | None:
@@ -182,9 +192,13 @@ def get_ai_keys_status(profile_id: int, db: Session) -> AIKeysStatusOut:
 
 # ── Core analytics computation ────────────────────────────────────────────────
 
-def compute_performance_report(profile_id: int, period: str, db: Session) -> PerformanceReport:
+def compute_performance_report(
+    profile_id: int, period: str, db: Session, scope: str = "all"
+) -> PerformanceReport:
     if period not in VALID_PERIODS:
         raise HTTPException(status_code=400, detail=f"Invalid period '{period}'. Use: {VALID_PERIODS}")
+    if scope not in VALID_SCOPES:
+        raise HTTPException(status_code=400, detail=f"Invalid scope '{scope}'. Use: {VALID_SCOPES}")
 
     # Verify profile exists
     profile = db.query(Profile).filter(Profile.id == profile_id).first()
@@ -216,6 +230,15 @@ def compute_performance_report(profile_id: int, period: str, db: Session) -> Per
             t.close_notes,
             t.entry_screenshot_urls,
             t.close_screenshot_urls,
+            t.entry_price,
+            t.initial_stop_loss,
+            -- lot-weighted average exit price and the furthest TP, used for plan-adherence stats
+            (SELECT SUM(p.exit_price * p.lot_percentage) / NULLIF(SUM(p.lot_percentage), 0)
+               FROM positions p
+              WHERE p.trade_id = t.id AND p.exit_price IS NOT NULL) AS exit_avg,
+            (SELECT p.take_profit_price FROM positions p
+              WHERE p.trade_id = t.id AND p.take_profit_price IS NOT NULL
+              ORDER BY p.position_number DESC LIMIT 1) AS final_tp,
             COALESCE(
               (t.realized_pnl / NULLIF(t.risk_amount, 0) * 100),
               0
@@ -250,7 +273,7 @@ def compute_performance_report(profile_id: int, period: str, db: Session) -> Per
                          THEN s.emoji || ' ' || s.name ELSE s.name END
              FROM trade_strategies ts
              JOIN strategies s ON s.id = ts.strategy_id
-             WHERE ts.trade_id = t.id LIMIT 1) AS strategy_name
+             WHERE ts.trade_id = t.id ORDER BY ts.id LIMIT 1) AS strategy_name
         FROM trades t
         WHERE t.profile_id = :profile_id
           AND t.status = 'closed'
@@ -266,25 +289,45 @@ def compute_performance_report(profile_id: int, period: str, db: Session) -> Per
     # ── Build Python lists for in-memory aggregations ─────────────────────
     trades = [dict(r) for r in rows]
 
-    kpi = _compute_kpi(trades, profile)
-    equity_curve = _compute_equity_curve(trades)
-    drawdown = _compute_drawdown(equity_curve, float(profile.capital_start))
-    wr_by_strategy = _compute_wr_by_strategy(profile_id, period, cutoff, db, params, date_filter)
-    wr_by_session = _compute_wr_by_session(trades)
-    wr_by_hour = _compute_wr_by_hour(trades)
-    wr_by_day_hour = _compute_wr_by_day_hour(trades)
-    pair_leaderboard = _compute_pair_leaderboard(trades, float(profile.capital_start))
-    tp_hit_rates = _compute_tp_hit_rates(profile_id, period, cutoff, db, params, date_filter)
-    trade_type_dist = _compute_trade_type_dist(trades)
-    rr_scatter = _compute_rr_scatter(trades)
-    direction_bias = _compute_direction_bias(trades)
-    top_tags_winners, top_tags_losers, repeat_errors = _compute_tag_stats(trades)
-    review_rate = _compute_review_rate(trades)
-    vi_correlation = _compute_vi_correlation(profile_id, cutoff, db, params, date_filter)
-    vi_correlation_market = _compute_vi_correlation_market(profile_id, cutoff, db, params, date_filter)
-    top_trades, worst_trades = _compute_top_worst_trades(trades)
-    wr_by_strategy_session = _compute_wr_by_strategy_session(profile_id, db, params, date_filter)
+    # One population rule for every panel:
+    #   reality     = all closed trades except break-even (matches ATD's win-rate counters)
+    #   disciplined = reality minus trades flagged strategy_broken
+    reality = [t for t in trades if not t["is_be"]]
+    disciplined = [t for t in reality if not t["is_strategy_broken"]]
+    panel = reality if scope == "all" else disciplined
+    sql_params = {**params, "trade_ids": [t["id"] for t in panel]}
+    sql_filter = f"{date_filter} AND t.id = ANY(:trade_ids)"
 
+    deposits = _load_deposits(db, profile_id)
+    capital_map = _capital_at_entry(profile, deposits, db)
+
+    kpi = _compute_kpi(trades, profile)
+    kpi_all = _compute_kpi_all(trades, reality)
+    # Real account curves: every closed trade (break-even P&L is real money)
+    equity_curve = _compute_equity_curve(trades)
+    drawdown = _compute_drawdown(equity_curve, float(profile.capital_start), deposits)
+    wr_by_strategy = _compute_wr_by_strategy(
+        profile_id, period, cutoff, db, sql_params, sql_filter, scope=scope
+    )
+    wr_by_session = _compute_wr_by_session(panel)
+    wr_by_hour = _compute_wr_by_hour(panel)
+    wr_by_day_hour = _compute_wr_by_day_hour(panel)
+    pair_leaderboard = _compute_pair_leaderboard(panel, float(profile.capital_start))
+    tp_hit_rates = _compute_tp_hit_rates(profile_id, period, cutoff, db, sql_params, sql_filter)
+    trade_type_dist = _compute_trade_type_dist(panel)
+    rr_scatter = _compute_rr_scatter(panel)
+    direction_bias = _compute_direction_bias(panel)
+    top_tags_winners, top_tags_losers, repeat_errors = _compute_tag_stats(panel)
+    review_rate = _compute_review_rate(trades)
+    vi_correlation = _compute_vi_correlation(profile_id, cutoff, db, sql_params, sql_filter)
+    vi_correlation_market = _compute_vi_correlation_market(
+        profile_id, cutoff, db, sql_params, sql_filter
+    )
+    top_trades, worst_trades = _compute_top_worst_trades(trades)
+    wr_by_strategy_session = _compute_wr_by_strategy_session(profile_id, db, sql_params, sql_filter)
+    risk_profile = _compute_risk_profile(profile, panel, capital_map)
+    plan_adherence = _compute_plan_adherence(panel)
+    tilt = _compute_tilt(panel, reality)
     # ── AI cache lookup ────────────────────────────────────────────────────
     ai_summary: str | None = None
     ai_generated_at: str | None = None
@@ -300,8 +343,13 @@ def compute_performance_report(profile_id: int, period: str, db: Session) -> Per
     return PerformanceReport(
         profile_id=profile_id,
         period=period,
+        scope=scope,
         generated_at=datetime.now(UTC).replace(tzinfo=None).isoformat(),
         kpi=kpi,
+        kpi_all=kpi_all,
+        risk_profile=risk_profile,
+        plan_adherence=plan_adherence,
+        tilt=tilt,
         equity_curve=equity_curve,
         wr_by_strategy=wr_by_strategy,
         wr_by_session=wr_by_session,
@@ -361,10 +409,14 @@ def _compute_kpi(trades: list[dict], profile: Profile) -> KPISummary:
     # Streak
     current_streak, best_win_streak, worst_loss_streak = _compute_streaks(trades)
 
+    r_values = _r_multiples(disciplined)
+    expectancy_r = round(sum(r_values) / len(r_values), 2) if r_values else None
+
     return KPISummary(
         disciplined_wr=d_wr,
         raw_wr=raw_wr,
         expectancy=expectancy,
+        expectancy_r=expectancy_r,
         profit_factor=profit_factor,
         current_streak=current_streak,
         best_win_streak=best_win_streak,
@@ -376,8 +428,48 @@ def _compute_kpi(trades: list[dict], profile: Profile) -> KPISummary:
     )
 
 
+def _r_multiples(trades: list[dict]) -> list[float]:
+    """realized_pnl / risk_amount for trades with a usable risk."""
+    out: list[float] = []
+    for t in trades:
+        risk = float(t["risk_amount"]) if t.get("risk_amount") else 0.0
+        if risk > 0:
+            out.append(float(t["realized_pnl"]) / risk)
+    return out
+
+
+def _compute_kpi_all(all_trades: list[dict], reality: list[dict]) -> KPIReality:
+    """Account reality: every closed trade except break-even."""
+    wins = [t for t in reality if float(t["realized_pnl"]) > 0]
+    losses = [t for t in reality if float(t["realized_pnl"]) < 0]
+    gross_win = sum(float(t["realized_pnl"]) for t in wins)
+    gross_loss = abs(sum(float(t["realized_pnl"]) for t in losses))
+    r_all = _r_multiples(reality)
+    r_wins = _r_multiples(wins)
+    r_losses = _r_multiples(losses)
+    cur, best, worst = _compute_streaks(reality)
+    return KPIReality(
+        trades=len(reality),
+        wins=len(wins),
+        losses=len(losses),
+        be_excluded=len(all_trades) - len(reality),
+        wr_pct=round(len(wins) / len(reality) * 100, 1) if reality else None,
+        profit_factor=round(gross_win / gross_loss, 3) if gross_loss > 0 else None,
+        expectancy_r=round(sum(r_all) / len(r_all), 2) if r_all else None,
+        avg_win_r=round(sum(r_wins) / len(r_wins), 2) if r_wins else None,
+        avg_loss_r=round(sum(r_losses) / len(r_losses), 2) if r_losses else None,
+        avg_win_pnl=round(gross_win / len(wins), 2) if wins else None,
+        avg_loss_pnl=round(-gross_loss / len(losses), 2) if losses else None,
+        total_pnl=round(sum(float(t["realized_pnl"]) for t in all_trades), 2),
+        current_streak=cur,
+        best_win_streak=best,
+        worst_loss_streak=worst,
+    )
+
+
 def _compute_streaks(trades: list[dict]) -> tuple[int, int, int]:
-    """Return (current_streak, best_win_streak, worst_loss_streak)."""
+    """Return (current_streak, best_win_streak, worst_loss_streak). Break-even trades are ignored."""
+    trades = [t for t in trades if not t.get("is_be")]
     if not trades:
         return 0, 0, 0
     current = 0
@@ -425,28 +517,72 @@ def _compute_equity_curve(trades: list[dict]) -> list[EquityPoint]:
 
 # ── Drawdown curve ────────────────────────────────────────────────────────────
 
-def _compute_drawdown(equity: list[EquityPoint], capital_start: float = 0.0) -> list[DrawdownPoint]:
-    """Drawdown as % of peak account equity (capital_start + cumulative P&L).
+def _compute_drawdown(
+    equity: list[EquityPoint],
+    capital_start: float = 0.0,
+    deposits: list[tuple[str, float]] | None = None,
+) -> list[DrawdownPoint]:
+    """Drawdown of the P&L curve, as % of the account base at its peak.
 
-    Using only cumulative P&L as denominator produces nonsensical values like
-    -194% when the P&L peak is tiny (e.g. $36) but later cumulative drops
-    to -$34 — a $70 swing that is only ~22% on a real $325 account.
+    base = capital_start + deposits made up to that day + peak cumulative P&L.
+    Deposits are neutral (not profit), withdrawals are not losses. Using only the P&L
+    as denominator produced nonsensical values (e.g. -194% on a tiny P&L peak).
     """
     if not equity:
         return []
-    peak_equity = capital_start  # starts at initial capital, never goes below it
+    flows = sorted(deposits or [])
+    peak_cum = 0.0  # the account starts at zero P&L
     points: list[DrawdownPoint] = []
     for e in equity:
-        account_equity = capital_start + e.cumulative_pnl
-        peak_equity = max(peak_equity, account_equity)
-        dd_pct = round((account_equity - peak_equity) / peak_equity * 100, 2) if peak_equity > 0 else 0.0
+        peak_cum = max(peak_cum, e.cumulative_pnl)
+        deposited = sum(amount for day, amount in flows if day <= e.date)
+        base = capital_start + deposited + peak_cum
+        dd_pct = round((e.cumulative_pnl - peak_cum) / base * 100, 2) if base > 0 else 0.0
         points.append(DrawdownPoint(
             date=e.date,
             cumulative_pnl=e.cumulative_pnl,
-            peak_pnl=round(peak_equity - capital_start, 2),  # back to cumulative PnL at peak
+            peak_pnl=round(peak_cum, 2),
             drawdown_pct=dd_pct,
         ))
     return points
+
+
+# ── Deposits / capital at entry ───────────────────────────────────────────────
+
+def _load_deposits(db: Session, profile_id: int) -> list[tuple[str, float]]:
+    """Deposits (+) and withdrawals (-) as (YYYY-MM-DD, amount), oldest first."""
+    rows = db.execute(
+        text("SELECT deposit_date, amount FROM deposits WHERE profile_id = :p ORDER BY deposit_date, id"),
+        {"p": profile_id},
+    ).all()
+    return [(r[0].isoformat(), float(r[1])) for r in rows]
+
+
+def _capital_at_entry(
+    profile: Profile, deposits: list[tuple[str, float]], db: Session
+) -> dict[int, float]:
+    """Estimated account capital when each closed trade was opened (all history).
+
+    capital = capital_start + deposits up to the entry day + P&L of trades closed before entry.
+    """
+    rows = db.execute(
+        text(
+            "SELECT id, entry_date, closed_at, realized_pnl FROM trades "
+            "WHERE profile_id = :p AND status = 'closed' AND realized_pnl IS NOT NULL"
+        ),
+        {"p": profile.id},
+    ).mappings().all()
+    start = float(profile.capital_start)
+    closes = sorted((r["closed_at"], float(r["realized_pnl"])) for r in rows if r["closed_at"])
+    out: dict[int, float] = {}
+    for r in rows:
+        entry = r["entry_date"]
+        if entry is None:
+            continue
+        pnl_before = sum(pnl for closed, pnl in closes if closed <= entry)
+        dep_before = sum(a for day, a in deposits if day <= entry.date().isoformat())
+        out[r["id"]] = start + dep_before + pnl_before
+    return out
 
 
 # ── WR by strategy ────────────────────────────────────────────────────────────
@@ -458,10 +594,28 @@ def _compute_wr_by_strategy(
     db: Session,
     params: dict,
     date_filter: str,
+    scope: str = "all",
 ) -> list[WRByStat]:
-    # Mirror the disciplined filter from the main KPI query:
-    # exclude break-even trades (|pnl_pct| < min_pnl_pct) and
-    # trades flagged as strategy_broken in post_trade_review tags.
+    # date_filter already restricts to the panel population (BE excluded, plus
+    # strategy_broken excluded in 'disciplined' scope). In 'disciplined' scope we also
+    # apply the per-strategy check: a trade stays counted for strategy A when only
+    # strategy B was flagged broken on it.
+    broken_filter = """
+          AND (
+              CASE
+                  -- Per-strategy check: mirrors enrich_strategies_disciplined exactly
+                  WHEN s.id IS NOT NULL THEN
+                      NOT (COALESCE(t.post_trade_review->'tags', '[]'::jsonb) ? ('strategy_broken_' || s.id::text))
+                  -- Unassigned trades: exclude if any strategy_broken tag present
+                  ELSE
+                      NOT EXISTS (
+                          SELECT 1 FROM jsonb_array_elements_text(
+                              COALESCE(t.post_trade_review->'tags', '[]'::jsonb)
+                          ) tag WHERE tag LIKE 'strategy_broken_%'
+                      )
+              END
+          )
+    """ if scope == "disciplined" else ""
     sql = text(f"""
         SELECT
             COALESCE(
@@ -480,21 +634,7 @@ def _compute_wr_by_strategy(
         WHERE t.profile_id = :profile_id
           AND t.status = 'closed'
           AND t.realized_pnl IS NOT NULL
-          AND ABS(COALESCE(t.realized_pnl / NULLIF(t.risk_amount, 0), 0)) >= :min_pnl_pct
-          AND (
-              CASE
-                  -- Per-strategy check: mirrors enrich_strategies_disciplined exactly
-                  WHEN s.id IS NOT NULL THEN
-                      NOT (COALESCE(t.post_trade_review->'tags', '[]'::jsonb) ? ('strategy_broken_' || s.id::text))
-                  -- Unassigned trades: exclude if any strategy_broken tag present
-                  ELSE
-                      NOT EXISTS (
-                          SELECT 1 FROM jsonb_array_elements_text(
-                              COALESCE(t.post_trade_review->'tags', '[]'::jsonb)
-                          ) tag WHERE tag LIKE 'strategy_broken_%'
-                      )
-              END
-          )
+          {broken_filter}
           {date_filter}
         GROUP BY s.name, s.emoji
         ORDER BY trades DESC
@@ -1146,6 +1286,168 @@ def _compute_vi_correlation_market(
     except Exception as exc:
         logger.warning("Market VI correlation query failed: %s", exc)
         return []
+
+
+# ── Discipline blocks ─────────────────────────────────────────────────────────
+
+_RISK_BUCKETS = (("≤5%", 5.0), ("5–15%", 15.0), ("15–30%", 30.0), (">30%", float("inf")))
+
+
+def _compute_risk_profile(
+    profile: Profile, trades: list[dict], capital_map: dict[int, float]
+) -> RiskProfile:
+    """Risk taken per trade as % of the account capital at entry, and how it paid off."""
+    plan = float(profile.risk_percentage_default) if profile.risk_percentage_default else None
+    points: list[RiskPoint] = []
+    by_bucket: dict[str, list[tuple[float, float]]] = {label: [] for label, _ in _RISK_BUCKETS}
+    for t in sorted(trades, key=lambda x: x["entry_date"] or datetime.min):
+        capital = capital_map.get(t["id"])
+        risk = float(t["risk_amount"]) if t.get("risk_amount") else 0.0
+        if not capital or capital <= 0 or risk <= 0:
+            continue
+        pct = risk / capital * 100
+        pnl = float(t["realized_pnl"])
+        entry = t["entry_date"]
+        points.append(RiskPoint(
+            trade_id=t["id"],
+            date=entry.strftime("%Y-%m-%d") if hasattr(entry, "strftime") else str(entry)[:10],
+            risk_pct=round(pct, 1),
+            pnl=round(pnl, 2),
+        ))
+        for label, upper in _RISK_BUCKETS:
+            if pct <= upper:
+                by_bucket[label].append((pnl, pnl / risk))
+                break
+    buckets = []
+    for label, _ in _RISK_BUCKETS:
+        items = by_bucket[label]
+        if not items:
+            continue
+        wins = sum(1 for pnl, _ in items if pnl > 0)
+        buckets.append(RiskBucket(
+            label=label,
+            trades=len(items),
+            wins=wins,
+            wr_pct=round(wins / len(items) * 100, 1),
+            total_pnl=round(sum(pnl for pnl, _ in items), 2),
+            avg_r=round(sum(r for _, r in items) / len(items), 2),
+        ))
+    pcts = [p.risk_pct for p in points]
+    return RiskProfile(
+        plan_pct=plan,
+        avg_pct=round(sum(pcts) / len(pcts), 1) if pcts else None,
+        max_pct=max(pcts) if pcts else None,
+        over_plan_count=sum(1 for p in pcts if plan is not None and p > plan),
+        trades=len(pcts),
+        buckets=buckets,
+        points=points,
+    )
+
+
+def _compute_plan_adherence(trades: list[dict]) -> PlanAdherence:
+    """Classify how each trade ended versus its SL/TP: TP hit, SL hit, or closed manually."""
+    out = PlanAdherence(trades=len(trades))
+    captures: list[float] = []
+    manual_loss_r: list[float] = []
+    for t in trades:
+        try:
+            entry = float(t["entry_price"])
+            sl = float(t["initial_stop_loss"])
+            exit_price = float(t["exit_avg"])
+            risk = float(t["risk_amount"])
+        except (TypeError, ValueError, KeyError):
+            out.unknown += 1
+            continue
+        sl_dist = abs(entry - sl)
+        if sl_dist == 0 or risk <= 0:
+            out.unknown += 1
+            continue
+        sign = 1.0 if str(t["direction"]).lower() == "long" else -1.0
+        favorable = (exit_price - entry) * sign
+        tp = float(t["final_tp"]) if t.get("final_tp") else None
+        tp_dist = abs(tp - entry) if tp else None
+        actual_r = float(t["realized_pnl"]) / risk
+        reached_tp = tp is not None and (
+            exit_price >= tp * 0.995 if sign > 0 else exit_price <= tp * 1.005
+        )
+        if reached_tp:
+            out.tp_exits += 1
+        elif favorable <= -0.9 * sl_dist:
+            out.sl_exits += 1
+        elif actual_r > 0:
+            out.manual_win_exits += 1
+            if tp_dist:
+                planned_r = tp_dist / sl_dist
+                captures.append(min(actual_r / planned_r, 1.0))
+                out.r_left_on_table += max(planned_r - actual_r, 0.0)
+        else:
+            out.manual_loss_exits += 1
+            manual_loss_r.append(actual_r)
+    out.r_left_on_table = round(out.r_left_on_table, 2)
+    out.avg_capture_pct = round(sum(captures) / len(captures) * 100, 1) if captures else None
+    out.avg_manual_loss_r = (
+        round(sum(manual_loss_r) / len(manual_loss_r), 2) if manual_loss_r else None
+    )
+    return out
+
+
+def _tilt_row(label: str, items: list[dict]) -> TiltRow:
+    wins = sum(1 for t in items if float(t["realized_pnl"]) > 0)
+    rs = _r_multiples(items)
+    return TiltRow(
+        label=label,
+        trades=len(items),
+        wins=wins,
+        wr_pct=round(wins / len(items) * 100, 1) if items else None,
+        total_pnl=round(sum(float(t["realized_pnl"]) for t in items), 2),
+        avg_r=round(sum(rs) / len(rs), 2) if rs else None,
+    )
+
+
+def _compute_tilt(panel: list[dict], reality: list[dict]) -> TiltReport:
+    """Behaviour after losses and by order of the day (UTC).
+
+    The state before a trade is read from every non-break-even trade closed before its entry.
+    """
+    closed_seq = sorted(
+        (t for t in reality if t.get("closed_at") and t.get("entry_date")),
+        key=lambda t: t["closed_at"],
+    )
+    groups: dict[str, list[dict]] = {"0": [], "1": [], "2+": []}
+    reentry: list[dict] = []
+    for t in panel:
+        entry = t.get("entry_date")
+        if entry is None:
+            continue
+        prior = [p for p in closed_seq if p["closed_at"] <= entry]
+        losses_in_row = 0
+        for p in reversed(prior):
+            if float(p["realized_pnl"]) < 0:
+                losses_in_row += 1
+            else:
+                break
+        groups["0" if losses_in_row == 0 else "1" if losses_in_row == 1 else "2+"].append(t)
+        if prior and float(prior[-1]["realized_pnl"]) < 0:
+            if (entry - prior[-1]["closed_at"]).total_seconds() <= 30 * 60:
+                reentry.append(t)
+
+    labels = {"0": "After a win / first trade", "1": "After 1 loss", "2+": "After 2+ losses in a row"}
+    after_losses = [_tilt_row(labels[k], groups[k]) for k in ("0", "1", "2+") if groups[k]]
+
+    per_day: dict[str, list[dict]] = {}
+    for t in sorted((x for x in panel if x.get("entry_date")), key=lambda x: x["entry_date"]):
+        per_day.setdefault(t["entry_date"].strftime("%Y-%m-%d"), []).append(t)
+    daily: dict[str, list[dict]] = {"1st trade": [], "2nd trade": [], "3rd+ trade": []}
+    for day_trades in per_day.values():
+        for i, t in enumerate(day_trades):
+            daily["1st trade" if i == 0 else "2nd trade" if i == 1 else "3rd+ trade"].append(t)
+    by_daily_order = [_tilt_row(label, items) for label, items in daily.items() if items]
+
+    return TiltReport(
+        after_losses=after_losses,
+        reentry_30m=_tilt_row("Re-entry ≤30 min after a loss", reentry) if reentry else None,
+        by_daily_order=by_daily_order,
+    )
 
 
 # ── Empty report ──────────────────────────────────────────────────────────────

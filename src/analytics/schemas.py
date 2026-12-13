@@ -27,7 +27,7 @@ class KPISummary(BaseModel):
     disciplined_trades: int = 0              # total_trades − strategy_broken − BE
     avg_win_pnl: float | None = None
     avg_loss_pnl: float | None = None
-
+    expectancy_r: float | None = None        # mean R multiple over disciplined trades
 
 class EquityPoint(BaseModel):
     date: str                  # ISO date string (YYYY-MM-DD)
@@ -165,15 +165,101 @@ class StrategySessionRow(BaseModel):
     cells: list[StrategySessionCell]
 
 
+# ── Account reality KPIs (all trades, break-even excluded) ────────────────────
+
+class KPIReality(BaseModel):
+    """What really happened on the account: every closed trade except break-even."""
+    trades: int = 0                    # scored trades (BE excluded)
+    wins: int = 0
+    losses: int = 0
+    be_excluded: int = 0
+    wr_pct: float | None = None
+    profit_factor: float | None = None
+    expectancy_r: float | None = None  # mean R multiple (realized_pnl / risk_amount)
+    avg_win_r: float | None = None
+    avg_loss_r: float | None = None
+    avg_win_pnl: float | None = None
+    avg_loss_pnl: float | None = None
+    total_pnl: float = 0.0             # includes BE trades' P&L
+    current_streak: int = 0            # BE trades ignored
+    best_win_streak: int = 0
+    worst_loss_streak: int = 0
+
+
+# ── Discipline blocks: risk sizing, plan adherence, tilt ─────────────────────
+
+class RiskPoint(BaseModel):
+    trade_id: int
+    date: str
+    risk_pct: float            # risk_amount / capital at entry * 100
+    pnl: float
+
+
+class RiskBucket(BaseModel):
+    label: str                 # "≤5%" | "5–15%" | "15–30%" | ">30%"
+    trades: int
+    wins: int
+    wr_pct: float | None = None
+    total_pnl: float = 0.0
+    avg_r: float | None = None
+
+
+class RiskProfile(BaseModel):
+    plan_pct: float | None = None       # profile.risk_percentage_default
+    avg_pct: float | None = None
+    max_pct: float | None = None
+    over_plan_count: int = 0            # trades risking more than the plan
+    trades: int = 0
+    buckets: list[RiskBucket] = Field(default_factory=list)
+    points: list[RiskPoint] = Field(default_factory=list)
+
+
+class PlanAdherence(BaseModel):
+    """How trades ended versus the plan (SL/TP set at entry)."""
+    trades: int = 0
+    tp_exits: int = 0
+    sl_exits: int = 0
+    manual_win_exits: int = 0           # closed in profit before TP
+    manual_loss_exits: int = 0          # closed at a loss before SL
+    unknown: int = 0                    # missing SL/TP/exit data
+    avg_capture_pct: float | None = None   # manual wins: actual R / planned R
+    r_left_on_table: float = 0.0           # Σ (planned R − actual R) on manual wins
+    avg_manual_loss_r: float | None = None
+
+
+class TiltRow(BaseModel):
+    label: str
+    trades: int
+    wins: int
+    wr_pct: float | None = None
+    total_pnl: float = 0.0
+    avg_r: float | None = None
+
+
+class TiltReport(BaseModel):
+    after_losses: list[TiltRow] = Field(default_factory=list)    # 0 / 1 / 2+ consecutive losses before entry
+    reentry_30m: TiltRow | None = None                           # entered ≤30 min after a loss closed
+    by_daily_order: list[TiltRow] = Field(default_factory=list)  # 1st / 2nd / 3rd+ trade of the day (UTC)
+
+
 # ── Main response model ───────────────────────────────────────────────────────
 
 class PerformanceReport(BaseModel):
     profile_id: int
     period: str                            # "30d" | "90d" | "180d" | "all"
+    scope: str = "all"                     # population of the breakdown panels: "all" | "disciplined"
     generated_at: str                      # ISO datetime
 
-    # ── 1. KPI summary
+    # ── 1. KPI summary (disciplined trades — kept for AI prompt / backward compat)
     kpi: KPISummary
+
+    # ── 1b. Account reality — all closed trades, break-even excluded
+    kpi_all: KPIReality = Field(default_factory=KPIReality)
+
+    # ── 1c. Discipline blocks
+    risk_profile: RiskProfile = Field(default_factory=RiskProfile)
+    plan_adherence: PlanAdherence = Field(default_factory=PlanAdherence)
+    tilt: TiltReport = Field(default_factory=TiltReport)
 
     # ── 2. Equity curve
     equity_curve: list[EquityPoint]

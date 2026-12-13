@@ -1245,7 +1245,71 @@ export interface AnalyticsKPISummary {
   disciplined_trades: number
   avg_win_pnl: number | null
   avg_loss_pnl: number | null
+  expectancy_r: number | null
 }
+
+/** Account reality: every closed trade except break-even */
+export interface KPIReality {
+  trades: number
+  wins: number
+  losses: number
+  be_excluded: number
+  wr_pct: number | null
+  profit_factor: number | null
+  expectancy_r: number | null
+  avg_win_r: number | null
+  avg_loss_r: number | null
+  avg_win_pnl: number | null
+  avg_loss_pnl: number | null
+  total_pnl: number
+  current_streak: number
+  best_win_streak: number
+  worst_loss_streak: number
+}
+
+export interface RiskPoint { trade_id: number; date: string; risk_pct: number; pnl: number }
+export interface RiskBucket {
+  label: string
+  trades: number
+  wins: number
+  wr_pct: number | null
+  total_pnl: number
+  avg_r: number | null
+}
+export interface RiskProfile {
+  plan_pct: number | null
+  avg_pct: number | null
+  max_pct: number | null
+  over_plan_count: number
+  trades: number
+  buckets: RiskBucket[]
+  points: RiskPoint[]
+}
+export interface PlanAdherence {
+  trades: number
+  tp_exits: number
+  sl_exits: number
+  manual_win_exits: number
+  manual_loss_exits: number
+  unknown: number
+  avg_capture_pct: number | null
+  r_left_on_table: number
+  avg_manual_loss_r: number | null
+}
+export interface TiltRow {
+  label: string
+  trades: number
+  wins: number
+  wr_pct: number | null
+  total_pnl: number
+  avg_r: number | null
+}
+export interface TiltReport {
+  after_losses: TiltRow[]
+  reentry_30m: TiltRow | null
+  by_daily_order: TiltRow[]
+}
+export type AnalyticsScope = 'all' | 'disciplined'
 
 export interface EquityPoint {
   date: string
@@ -1377,8 +1441,13 @@ export interface StrategySessionRow {
 export interface PerformanceReport {
   profile_id: number
   period: string
+  scope: AnalyticsScope
   generated_at: string
   kpi: AnalyticsKPISummary
+  kpi_all: KPIReality
+  risk_profile: RiskProfile
+  plan_adherence: PlanAdherence
+  tilt: TiltReport
   equity_curve: EquityPoint[]
   wr_by_strategy: WRByStat[]
   wr_by_session: WRByStat[]
