@@ -3,9 +3,9 @@ Phase 7 — Investment & Spot module API router.
 
 Prefix: /api/investment
 
-All write endpoints for spot_trades and deposits require account_type='spot'
-on the profile (403 otherwise). Read endpoints are open to allow the UI to
-query safely without pre-checking the profile type.
+All write endpoints for spot_trades require account_type='spot' on the profile
+(403 otherwise). Deposits/withdrawals are available for every profile type. Read
+endpoints are open to allow the UI to query safely without pre-checking the profile type.
 
 Endpoints:
   GET    /investment/spot-trades/{profile_id}             → list positions

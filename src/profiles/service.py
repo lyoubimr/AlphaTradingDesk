@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import os
 import uuid
+from decimal import Decimal
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from src.core.config import settings
@@ -36,6 +37,19 @@ def _get_or_404(db: Session, profile_id: int) -> Profile:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Profile {profile_id} not found.",
         )
+    return profile
+
+
+def _total_deposited(db: Session, profile_id: int) -> Decimal:
+    from src.investment.models import Deposit  # noqa: PLC0415
+
+    total = db.query(func.sum(Deposit.amount)).filter(Deposit.profile_id == profile_id).scalar()
+    return Decimal(str(total)) if total is not None else Decimal("0")
+
+
+def attach_total_deposited(db: Session, profile: Profile) -> Profile:
+    """Expose net deposits (deposits - withdrawals) on the profile for ProfileOut."""
+    profile.total_deposited = _total_deposited(db, profile.id)  # type: ignore[attr-defined]
     return profile
 
 
@@ -80,16 +94,17 @@ def _with_test_suffix(name: str) -> str:
 
 def get_all(db: Session) -> list[Profile]:
     """Return all non-deleted profiles, most recent first."""
-    return (
+    profiles = (
         db.query(Profile)
         .filter(Profile.status != "deleted")
         .order_by(Profile.created_at.desc())
         .all()
     )
+    return [attach_total_deposited(db, p) for p in profiles]
 
 
 def get_by_id(db: Session, profile_id: int) -> Profile:
-    return _get_or_404(db, profile_id)
+    return attach_total_deposited(db, _get_or_404(db, profile_id))
 
 
 def create(db: Session, data: ProfileCreate) -> Profile:
@@ -115,7 +130,7 @@ def create(db: Session, data: ProfileCreate) -> Profile:
     db.add(profile)
     db.commit()
     db.refresh(profile)
-    return profile
+    return attach_total_deposited(db, profile)
 
 
 def update(db: Session, profile_id: int, data: ProfileUpdate) -> Profile:
@@ -139,7 +154,7 @@ def update(db: Session, profile_id: int, data: ProfileUpdate) -> Profile:
 
     db.commit()
     db.refresh(profile)
-    return profile
+    return attach_total_deposited(db, profile)
 
 
 def delete(db: Session, profile_id: int) -> None:
@@ -152,7 +167,8 @@ def delete(db: Session, profile_id: int) -> None:
 def recalculate_capital(db: Session, profile_id: int) -> Profile:
     """Recompute capital_current from trade history.
 
-    Formula: capital_start + sum of ALL closed positions' realized_pnl.
+    Formula: capital_start + sum of ALL closed positions' realized_pnl + sum of deposits
+    (deposits are positive, withdrawals negative).
 
     This is the single-source-of-truth formula: each closed position
     (whether closed via partial_close or full_close) contributed one
@@ -163,8 +179,6 @@ def recalculate_capital(db: Session, profile_id: int) -> Profile:
       - The full_close double-credit bug (now fixed going forward)
       - Any manual DB edits or data migrations
     """
-    from decimal import Decimal  # noqa: PLC0415
-
     from sqlalchemy import func  # noqa: PLC0415
 
     from src.core.models.trade import Position, Trade  # noqa: PLC0415
@@ -181,10 +195,13 @@ def recalculate_capital(db: Session, profile_id: int) -> Profile:
         .scalar()
     )
     total_pnl = Decimal(str(total_pnl_raw)) if total_pnl_raw is not None else Decimal("0.00")
-    profile.capital_current = (profile.capital_start + total_pnl).quantize(Decimal("0.01"))
+    total_deposited = _total_deposited(db, profile_id)
+    profile.capital_current = (profile.capital_start + total_deposited + total_pnl).quantize(
+        Decimal("0.01")
+    )
     db.commit()
     db.refresh(profile)
-    return profile
+    return attach_total_deposited(db, profile)
 
 
 # ── Strategy helpers ──────────────────────────────────────────────────────────

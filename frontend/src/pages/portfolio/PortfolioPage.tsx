@@ -5,6 +5,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 import { StatCard } from '../../components/ui/StatCard'
 import { useProfile } from '../../context/ProfileContext'
 import { investmentApi } from '../../lib/api'
+import { accountPerformance } from '../../lib/performance'
 import { cn } from '../../lib/cn'
 import type {
   PortfolioOut, DepositOut, DepositCreate, DepositUpdate,
@@ -251,10 +252,13 @@ export function PortfolioPage() {
   const totalDeposited  = deposits.filter((d) => Number(d.amount) > 0).reduce((s, d) => s + Number(d.amount), 0)
   const totalWithdrawn  = deposits.filter((d) => Number(d.amount) < 0).reduce((s, d) => s + Number(d.amount), 0)
   const netContribution = totalDeposited + totalWithdrawn
-  const capitalGrowth    = portfolio ? Number(portfolio.capital_current) - Number(portfolio.capital_start) : 0
-  const capitalGrowthPct = portfolio && Number(portfolio.capital_start) !== 0
-    ? (capitalGrowth / Number(portfolio.capital_start)) * 100
-    : 0
+  const { pnl: capitalGrowth, pct: capitalGrowthPct } = portfolio
+    ? accountPerformance(
+        Number(portfolio.capital_current),
+        Number(portfolio.capital_start),
+        Number(portfolio.total_deposited ?? 0),
+      )
+    : { pnl: 0, pct: 0 }
   const growthPos = capitalGrowth >= 0
 
   return (
@@ -296,6 +300,14 @@ export function PortfolioPage() {
                 <span className="text-slate-400 font-medium">
                   {fmt(portfolio.capital_start, 0)}{currency ? ` ${currency}` : ''}
                 </span>
+                {Number(portfolio.total_deposited) !== 0 && (
+                  <>
+                    {' '}+ net deposits{' '}
+                    <span className="text-slate-400 font-medium">
+                      {fmt(portfolio.total_deposited, 0)}{currency ? ` ${currency}` : ''}
+                    </span>
+                  </>
+                )}
               </p>
             </div>
 
@@ -306,7 +318,7 @@ export function PortfolioPage() {
                   ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
                   : 'bg-red-500/10 border-red-500/25 text-red-400',
               )}>
-                <span className="text-[10px] font-semibold uppercase tracking-wider opacity-60">Growth</span>
+                <span className="text-[10px] font-semibold uppercase tracking-wider opacity-60">Growth (excl. deposits)</span>
                 <span className="text-xl font-bold tabular-nums leading-none">
                   {growthPos ? '+' : ''}{fmt(capitalGrowth, 0)}{currency ? ` ${currency}` : ''}
                 </span>

@@ -6,6 +6,7 @@ import { SessionsIndicator } from '../dashboard/TradingSessions'
 import { useProfile } from '../../context/ProfileContext'
 import { useTheme } from '../../context/ThemeContext'
 import { statsApi, volatilityApi } from '../../lib/api'
+import { accountPerformance } from '../../lib/performance'
 import type { WinRateStats, LivePricesResponse } from '../../types/api'
 
 
@@ -17,8 +18,11 @@ function CapitalChip() {
   if (!activeProfile) return null
 
   const capital    = parseFloat(activeProfile.capital_current)
-  const start      = parseFloat(activeProfile.capital_start)
-  const pnlPct     = start > 0 ? ((capital - start) / start) * 100 : 0
+  const { pct: pnlPct } = accountPerformance(
+    capital,
+    parseFloat(activeProfile.capital_start),
+    parseFloat(activeProfile.total_deposited ?? '0'),
+  )
   const pnlPos     = pnlPct >= 0
   const currency   = activeProfile.currency ?? 'USD'
 

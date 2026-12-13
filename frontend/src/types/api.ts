@@ -27,10 +27,11 @@ export interface Profile {
   status: 'active' | 'archived' | 'deleted'
   // Sandbox profile — excluded from cross-profile aggregates (global WR, global strategy stats)
   is_test: boolean
+  /** Net deposits (deposits - withdrawals); performance % is computed on start + deposits */
+  total_deposited: string
 }
 
-export interface ProfileCreate {
-  name: string
+export interface ProfileCreate {  name: string
   market_type: 'CFD' | 'Crypto'
   account_type?: 'contracts' | 'spot'
   broker_id?: number | null

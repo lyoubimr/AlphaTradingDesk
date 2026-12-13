@@ -81,6 +81,8 @@ class ProfileOut(BaseModel):
     notes: str | None
     status: str
     is_test: bool
+    # Net deposits (deposits - withdrawals) — lets the UI compute performance on invested capital
+    total_deposited: Decimal = Decimal("0")
 
 
 # ── Strategy schemas ──────────────────────────────────────────────────────────

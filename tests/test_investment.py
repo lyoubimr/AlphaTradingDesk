@@ -340,15 +340,52 @@ class TestDepositCRUD:
         ids = [d["id"] for d in list_resp.json()]
         assert deposit_id not in ids
 
-    def test_deposit_forbidden_for_contracts_profile(
+    def test_deposit_on_contracts_profile_adjusts_capital(
         self, client: TestClient, contracts_profile: Profile, db_session: Session
     ):
-        """Deposits are a spot-only concept — contracts profiles must get 403."""
+        """Contracts profiles accept deposits/withdrawals; capital moves by the delta."""
         resp = client.post(
             f"/api/investment/deposits/{contracts_profile.id}",
-            json=_deposit_payload(),
+            json=_deposit_payload(amount="50.00"),
         )
-        assert resp.status_code == 403
+        assert resp.status_code == 201
+        db_session.refresh(contracts_profile)
+        assert float(contracts_profile.capital_current) == 10_050.0
+
+        dep_id = resp.json()["id"]
+        client.put(
+            f"/api/investment/deposits/{contracts_profile.id}/{dep_id}",
+            json={"amount": "80.00"},
+        )
+        db_session.refresh(contracts_profile)
+        assert float(contracts_profile.capital_current) == 10_080.0
+
+        client.delete(f"/api/investment/deposits/{contracts_profile.id}/{dep_id}")
+        db_session.refresh(contracts_profile)
+        assert float(contracts_profile.capital_current) == 10_000.0
+
+    def test_withdrawal_cannot_zero_contracts_capital(
+        self, client: TestClient, contracts_profile: Profile
+    ):
+        resp = client.post(
+            f"/api/investment/deposits/{contracts_profile.id}",
+            json=_deposit_payload(amount="-10000.00"),
+        )
+        assert resp.status_code == 422
+
+    def test_profile_exposes_total_deposited_and_recalc_keeps_it(
+        self, client: TestClient, contracts_profile: Profile
+    ):
+        client.post(
+            f"/api/investment/deposits/{contracts_profile.id}",
+            json=_deposit_payload(amount="50.00"),
+        )
+        profile = client.get(f"/api/profiles/{contracts_profile.id}").json()
+        assert float(profile["total_deposited"]) == 50.0
+        recalculated = client.post(
+            f"/api/profiles/{contracts_profile.id}/recalculate-capital"
+        ).json()
+        assert float(recalculated["capital_current"]) == 10_050.0
 
 
 # ── Tests: capital_current recompute ─────────────────────────────────────────
