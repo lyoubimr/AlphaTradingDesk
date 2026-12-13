@@ -1267,7 +1267,15 @@ export interface KPIReality {
   worst_loss_streak: number
 }
 
-export interface RiskPoint { trade_id: number; date: string; risk_pct: number; pnl: number }
+export interface RiskPoint {
+  trade_id: number
+  date: string
+  pair: string
+  direction: string
+  risk_pct: number
+  pnl: number
+  r_multiple: number | null
+}
 export interface RiskBucket {
   label: string
   trades: number

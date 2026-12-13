@@ -1311,8 +1311,11 @@ def _compute_risk_profile(
         points.append(RiskPoint(
             trade_id=t["id"],
             date=entry.strftime("%Y-%m-%d") if hasattr(entry, "strftime") else str(entry)[:10],
+            pair=t["pair"],
+            direction=str(t["direction"]).upper(),
             risk_pct=round(pct, 1),
             pnl=round(pnl, 2),
+            r_multiple=round(pnl / risk, 2),
         ))
         for label, upper in _RISK_BUCKETS:
             if pct <= upper:
