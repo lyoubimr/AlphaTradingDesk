@@ -120,6 +120,9 @@ class TestDisciplineBlocks:
         assert risk["trades"] == 3
         assert 1.5 < risk["avg_pct"] < 2.5          # 2% of capital per trade
         assert sum(b["trades"] for b in risk["buckets"]) == 3
+        first = risk["points"][0]
+        assert (first["pair"], first["direction"]) == ("BTC/USD", "LONG")
+        assert first["r_multiple"] == -1.0
 
         plan = report["plan_adherence"]
         assert (plan["tp_exits"], plan["sl_exits"]) == (1, 2)

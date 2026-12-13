@@ -6,6 +6,7 @@ const TONE_STYLES: Record<SummaryTone, { card: string; title: string }> = {
   bad: { card: 'border-l-amber-500/70', title: 'text-amber-300' },
   action: { card: 'border-l-violet-500/70', title: 'text-violet-300' },
   watch: { card: 'border-l-slate-500/60', title: 'text-slate-400' },
+  verdict: { card: 'border-l-sky-500/70', title: 'text-sky-300' },
   neutral: { card: 'border-l-surface-600', title: 'text-slate-300' },
 }
 

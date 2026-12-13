@@ -107,31 +107,37 @@ def _get_decrypted_key(profile_id: int, provider: str, db: Session) -> str:
 
 MIN_SAMPLE = 5
 
-_PROMPT_INSTRUCTIONS = """You are a trading performance coach reviewing one trader's closed trades.
+_PROMPT_INSTRUCTIONS = """You are a trading performance coach reviewing one trader's closed trades. Be direct, specific and useful: the trader wants to know what really happened, what costs money, and what to change next week.
 
 RULES
 1. English only. Use ONLY figures from the DATA block, copied exactly. Never invent, re-round or extrapolate.
-2. SAMPLE SIZE: rows tagged [n<5] have too few trades to conclude anything. Never use them in "What's working", "What needs fixing" or "Actions". They may only appear under "Too early to tell".
-3. Call a segment an edge or a weakness only if it has at least 5 trades and clearly differs from the overall figures.
-4. Overall KPIs (win rate, profit factor, expectancy, drawdown, streaks) are valid findings.
-5. Never repeat the same finding in two sections. Never state causes that the data does not show.
-6. Quote strategy, session and volatility-bucket names exactly as given; do not interpret them.
+2. TWO VIEWS. "ACCOUNT REALITY" is what really happened (every closed trade except break-even). "DISCIPLINED VIEW" is how the system performs when its rules are followed. Never present disciplined figures as the account result; when they differ strongly, say so and explain the gap with the data.
+3. SAMPLE SIZE: rows tagged [n<5] have too few trades to conclude anything. Never use them in "What's working", "What needs fixing" or "Actions". They may only appear under "Too early to tell".
+4. Call a segment an edge or a weakness only if it has at least 5 trades and clearly differs from the account average.
+5. Rank by money impact: lead with the finding that moves total P&L the most. Prefer R multiples to judge quality and dollars to judge impact.
+6. Look for trends: if the weekly P&L, risk or pair mix changed between weeks, say what changed and by how much.
+7. Behaviour findings (risk above plan, trading after losses, order of the day, manual exits) are as important as setup findings. State them only when the DATA block shows them. Never state psychological causes that the data does not show.
+8. DATA GAPS are not behaviour: trades listed as "Unassigned" simply have no strategy recorded yet, and plan-adherence figures depend on the SL/TP recorded in the journal. Mention such a gap at most once, under "Too early to tell".
+9. Never repeat the same finding in two sections. Quote strategy, session and volatility-bucket names exactly as given; do not interpret them.
+10. Every action must be a concrete rule the trader can apply and check (a number plus a condition, e.g. a risk cap, a daily trade limit, a pair to pause), tied to a figure from the DATA block.
 
 OUTPUT FORMAT (Markdown only; start directly with the first heading; no intro, no outro):
+## 🧭 Verdict
+One or two sentences: the state of the account with its key figures and the main trend.
 ## ✅ What's working
 - 🔹 **Short label** — one sentence with the key figures (n trades).
 (2 to 4 bullets)
 ## ⚠️ What needs fixing
-- 🔹 **Short label** — one sentence with the key figures (n trades).
+- 🔹 **Short label** — one sentence with the key figures (n trades), ordered by money impact.
 (2 to 4 bullets)
 ## 🎯 Actions
-1. 🔹 **Imperative action** — why, tied to a figure above.
+1. 🔹 **Imperative rule** — why, tied to a figure above.
 (exactly 3 numbered actions, each based on a finding with at least 5 trades)
 ## 🔎 Too early to tell
 - 🔹 **Label** — n trades, what to keep tracking.
 (0 to 3 bullets; omit this whole section if there is nothing)
 
-STYLE: each bullet at most 30 words; replace 🔹 with one emoji that fits the bullet; no tables, no nested lists, no horizontal rules, no HTML, no extra headings."""
+STYLE: the verdict at most 45 words; each bullet at most 30 words; replace 🔹 with one emoji that fits the bullet; no tables, no nested lists, no horizontal rules, no HTML, no extra headings."""
 
 
 def _n(trades: int) -> str:
@@ -139,25 +145,85 @@ def _n(trades: int) -> str:
     return f" [n<{MIN_SAMPLE}]" if trades < MIN_SAMPLE else ""
 
 
+def _fmt_r(value: float | None) -> str:
+    return "N/A" if value is None else f"{value:+.2f}R"
+
+
+def _weekly_lines(report: PerformanceReport) -> list[str]:
+    """Weekly P&L from the equity curve, oldest first."""
+    weeks: dict[str, list[float]] = {}
+    for point in report.equity_curve:
+        iso = datetime.fromisoformat(point.date).isocalendar()
+        weeks.setdefault(f"{iso[0]}-W{iso[1]:02d}", []).append(point.pnl)
+    return [
+        f"  {week}: {len(pnls)} trades | P&L {sum(pnls):+.2f}{_n(len(pnls))}"
+        for week, pnls in sorted(weeks.items())
+    ]
+
+
+def _behaviour_lines(report: PerformanceReport) -> list[str]:
+    lines: list[str] = []
+    risk = report.risk_profile
+    if risk.trades:
+        lines += [
+            "",
+            "━━━ 🎚️  RISK SIZING (risk per trade vs account capital) ━━━",
+            f"  Plan {risk.plan_pct}% | average {risk.avg_pct}% | max {risk.max_pct}% | over plan: {risk.over_plan_count}/{risk.trades} trades",
+        ]
+        for b in risk.buckets:
+            lines.append(f"  Risk {b.label}: {b.trades} trades | WR {b.wr_pct}% | avg {_fmt_r(b.avg_r)} | total PnL {b.total_pnl}{_n(b.trades)}")
+
+    plan = report.plan_adherence
+    if plan.trades - plan.unknown > 0:
+        lines += [
+            "",
+            "━━━ 🧭 PLAN ADHERENCE (how trades ended vs SL/TP) ━━━",
+            f"  TP hit: {plan.tp_exits} | SL hit: {plan.sl_exits} | closed manually in profit: {plan.manual_win_exits} | closed manually at a loss: {plan.manual_loss_exits}",
+            f"  Manual winners captured {plan.avg_capture_pct}% of planned R on average; {plan.r_left_on_table}R left on the table; average manual loss {_fmt_r(plan.avg_manual_loss_r)}",
+        ]
+
+    tilt = report.tilt
+    rows = [*tilt.after_losses, *([tilt.reentry_30m] if tilt.reentry_30m else []), *tilt.by_daily_order]
+    if rows:
+        lines += ["", "━━━ 🔁 BEHAVIOUR AFTER LOSSES / ORDER OF THE DAY ━━━"]
+        for r in rows:
+            lines.append(f"  {r.label}: {r.trades} trades | WR {r.wr_pct}% | avg {_fmt_r(r.avg_r)} | total PnL {r.total_pnl}{_n(r.trades)}")
+    return lines
+
+
 def _build_prompt(report: PerformanceReport) -> str:
     kpi = report.kpi
+    real = report.kpi_all
     rr: float | str = round(abs(kpi.avg_win_pnl / kpi.avg_loss_pnl), 2) if (kpi.avg_win_pnl is not None and kpi.avg_loss_pnl) else "N/A"
     # Max drawdown
     max_dd_pct = min((p.drawdown_pct for p in report.drawdown), default=0.0) if report.drawdown else 0.0
+    scope_label = "all trades, break-even excluded" if report.scope == "all" else "disciplined trades only"
 
     lines = [
         _PROMPT_INSTRUCTIONS,
         "",
         "=== DATA ===",
         "",
-        "━━━ 📊 OVERALL KPIs ━━━",
-        f"📅 Period: {report.period}",
+        f"📅 Period: {report.period} | Breakdown sections below use: {scope_label}",
+        "",
+        "━━━ 🏦 ACCOUNT REALITY (every closed trade except break-even) ━━━",
+        f"🔢 Scored trades: {real.trades} ({real.wins} wins / {real.losses} losses; {real.be_excluded} break-even excluded)",
+        f"🎯 Win rate: {real.wr_pct}% | Profit factor: {real.profit_factor} | Expectancy: {_fmt_r(real.expectancy_r)}",
+        f"💰 Avg win: {_fmt_r(real.avg_win_r)} ({real.avg_win_pnl}) | Avg loss: {_fmt_r(real.avg_loss_r)} ({real.avg_loss_pnl})",
+        f"💵 Total P&L: {real.total_pnl} | Max drawdown: {max_dd_pct:.1f}%",
+        f"🔥 Current streak: {real.current_streak} | Best win streak: {real.best_win_streak} | Worst loss streak: {real.worst_loss_streak}",
+        "",
+        "━━━ ✅ DISCIPLINED VIEW (strategy rules respected, break-even excluded) ━━━",
         f"🔢 Total trades: {kpi.total_trades} | Disciplined: {kpi.disciplined_trades}",
         f"🎯 Disciplined WR: {kpi.disciplined_wr}% | Raw WR: {kpi.raw_wr}%",
-        f"⚖️  Profit factor: {kpi.profit_factor} | Expectancy: {kpi.expectancy}",
+        f"⚖️  Profit factor: {kpi.profit_factor} | Expectancy: {kpi.expectancy} per trade ({_fmt_r(kpi.expectancy_r)})",
         f"💰 Avg win: {kpi.avg_win_pnl} | Avg loss: {kpi.avg_loss_pnl} | Implied R:R: {rr}",
-        f"🔥 Current streak: {kpi.current_streak} | Best win streak: {kpi.best_win_streak} | Worst loss streak: {kpi.worst_loss_streak}",
-        f"📉 Max drawdown: {max_dd_pct:.1f}%",
+    ]
+    weekly = _weekly_lines(report)
+    if len(weekly) > 1:
+        lines += ["", "━━━ 📆 WEEKLY P&L (all closed trades, by close date) ━━━", *weekly]
+    lines += _behaviour_lines(report)
+    lines += [
         "",
         "━━━ 🕐 SESSIONS ━━━",
     ]

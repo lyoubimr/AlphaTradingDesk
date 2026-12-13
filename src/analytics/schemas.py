@@ -191,8 +191,11 @@ class KPIReality(BaseModel):
 class RiskPoint(BaseModel):
     trade_id: int
     date: str
+    pair: str = ""
+    direction: str = ""        # LONG | SHORT
     risk_pct: float            # risk_amount / capital at entry * 100
     pnl: float
+    r_multiple: float | None = None
 
 
 class RiskBucket(BaseModel):

@@ -46,7 +46,7 @@ export function TPHitRateChart({ data }: Props) {
             {/* Early exits badge — TP1 only */}
             {earlyExits > 0 && (
               <span className="text-[10px] text-amber-500/80 tabular-nums">
-                {earlyExits} closed before TP1
+                {earlyExits} ended without reaching TP1 (SL or manual exit)
               </span>
             )}
             {/* Progress bar + % */}

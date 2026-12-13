@@ -1,6 +1,6 @@
 // Parses the Markdown subset produced by the AI prompt (headings, bullets, numbered items, **bold**).
 
-export type SummaryTone = 'good' | 'bad' | 'action' | 'watch' | 'neutral'
+export type SummaryTone = 'good' | 'bad' | 'action' | 'watch' | 'verdict' | 'neutral'
 
 export interface SummaryItem {
   ordered: boolean
@@ -24,6 +24,7 @@ const BULLET = /^[-*•]\s+(.+)$/
 const NUMBERED = /^\d+[.)]\s+(.+)$/
 
 function toneOf(title: string): SummaryTone {
+  if (title.includes('🧭')) return 'verdict'
   if (title.includes('✅')) return 'good'
   if (title.includes('❌') || title.includes('⚠')) return 'bad'
   if (title.includes('🎯')) return 'action'

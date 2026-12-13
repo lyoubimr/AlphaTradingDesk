@@ -66,3 +66,41 @@ def test_prompt_defines_the_output_format_and_ends_with_the_reminder():
     assert prompt.index("OUTPUT FORMAT") < prompt.index("=== DATA ===")
     assert prompt.rstrip().endswith("strictly in the OUTPUT FORMAT.")
     assert "Disciplined WR: 66.7%" in prompt
+    assert "## 🧭 Verdict" in prompt
+
+
+def test_prompt_carries_reality_behaviour_and_weekly_blocks_with_sample_flags():
+    from src.analytics.schemas import (
+        EquityPoint,
+        KPIReality,
+        PlanAdherence,
+        RiskBucket,
+        RiskProfile,
+        TiltReport,
+        TiltRow,
+    )
+
+    report = _report().model_copy(update={
+        "kpi_all": KPIReality(trades=33, wins=14, losses=19, be_excluded=3, wr_pct=42.4,
+                              profit_factor=0.894, expectancy_r=0.07, total_pnl=-49.51),
+        "risk_profile": RiskProfile(
+            plan_pct=12.0, avg_pct=19.3, max_pct=48.2, over_plan_count=20, trades=33,
+            buckets=[RiskBucket(label=">30%", trades=3, wins=1, wr_pct=33.3, total_pnl=-118.2, avg_r=-0.01)],
+        ),
+        "plan_adherence": PlanAdherence(trades=33, tp_exits=11, sl_exits=7, manual_win_exits=7,
+                                        manual_loss_exits=8, avg_capture_pct=24.9, r_left_on_table=16.59),
+        "tilt": TiltReport(after_losses=[TiltRow(label="After 2+ losses in a row", trades=9, wins=3,
+                                                 wr_pct=33.3, total_pnl=-130.2, avg_r=-0.01)]),
+        "equity_curve": [
+            EquityPoint(date="2026-12-01", trade_id=1, pnl=10.0, cumulative_pnl=10.0),
+            EquityPoint(date="2026-12-08", trade_id=2, pnl=-30.0, cumulative_pnl=-20.0),
+        ],
+    })
+    prompt = _build_prompt(report)
+
+    assert "ACCOUNT REALITY" in prompt and "Win rate: 42.4%" in prompt and "3 break-even excluded" in prompt
+    assert "Plan 12.0% | average 19.3% | max 48.2% | over plan: 20/33" in prompt
+    assert "Manual winners captured 24.9% of planned R" in prompt
+    assert "2026-W49: 1 trades | P&L +10.00 [n<5]" in prompt
+    risk_row = next(ln for ln in prompt.splitlines() if ln.strip().startswith("Risk >30%"))
+    assert f"[n<{MIN_SAMPLE}]" in risk_row

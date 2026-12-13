@@ -1,5 +1,6 @@
 // ── Discipline blocks ─────────────────────────────────────────────────────────
 // Risk sizing vs plan, how trades ended vs the plan, and behaviour after losses.
+import { useState } from 'react'
 import type { PlanAdherence, RiskProfile, TiltReport, TiltRow } from '../../../types/api'
 
 const fmtR = (v: number | null | undefined) =>
@@ -23,9 +24,16 @@ function Empty({ text }: { text: string }) {
 // ── Risk per trade ────────────────────────────────────────────────────────────
 
 export function RiskDiscipline({ data }: { data: RiskProfile }) {
+  // Instant custom tooltip (native `title` waits ~1s). Click also pins it on touch screens.
+  const [active, setActive] = useState<number | null>(null)
   if (data.trades === 0) return <Empty text="No trade with a usable risk amount in this period." />
   const maxPct = Math.max(data.max_pct ?? 0, data.plan_pct ?? 0, 1)
   const overColor = data.over_plan_count > 0 ? 'text-amber-400' : 'text-emerald-400'
+  const count = data.points.length
+  const hovered = active != null ? data.points[active] : null
+  // Keep the tooltip inside the card: left-align near the left edge, right-align near the right edge
+  const anchor = active == null ? 0 : (active + 0.5) / count
+  const shift = anchor < 0.15 ? '0%' : anchor > 0.85 ? '-100%' : '-50%'
 
   return (
     <div className="space-y-3">
@@ -36,25 +44,62 @@ export function RiskDiscipline({ data }: { data: RiskProfile }) {
         <Stat label="Over plan" value={`${data.over_plan_count} / ${data.trades}`} color={overColor} />
       </div>
 
-      {/* One bar per trade (oldest → newest); amber = above the plan */}
-      <div className="relative h-24 flex items-end gap-[2px] border-b border-surface-700">
-        {data.plan_pct != null && (
+      {/* One column per trade (oldest → newest); amber = above the plan */}
+      <div className="relative pt-20" onMouseLeave={() => setActive(null)}>
+        {hovered && (
           <div
-            className="absolute left-0 right-0 border-t border-dashed border-slate-500/60 pointer-events-none"
-            style={{ bottom: `${(data.plan_pct / maxPct) * 100}%` }}
-            title={`Plan ${data.plan_pct}%`}
-          />
+            className="absolute top-0 z-10 w-52 rounded-lg border border-surface-600 bg-surface-800 px-3 py-2 shadow-xl pointer-events-none"
+            style={{ left: `${anchor * 100}%`, transform: `translateX(${shift})` }}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-100">
+                {hovered.pair || `#${hovered.trade_id}`}
+                {hovered.direction && (
+                  <span className={`ml-1.5 text-[10px] ${hovered.direction === 'LONG' ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {hovered.direction}
+                  </span>
+                )}
+              </span>
+              <span className="text-slate-500 tabular-nums">#{hovered.trade_id} · {hovered.date}</span>
+            </div>
+            <div className="mt-1 flex items-center justify-between text-xs tabular-nums">
+              <span className="text-slate-400">Risk</span>
+              <span className={data.plan_pct != null && hovered.risk_pct > data.plan_pct ? 'text-amber-400 font-semibold' : 'text-slate-200'}>
+                {hovered.risk_pct}%{data.plan_pct != null && ` (plan ${data.plan_pct}%)`}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-xs tabular-nums">
+              <span className="text-slate-400">Result</span>
+              <span className={`font-semibold ${pnlColor(hovered.pnl)}`}>
+                {fmtMoney(hovered.pnl)}{hovered.r_multiple != null && ` · ${fmtR(hovered.r_multiple)}`}
+              </span>
+            </div>
+          </div>
         )}
-        {data.points.map(p => (
-          <div
-            key={p.trade_id}
-            className={`flex-1 min-w-[3px] rounded-t-sm ${
-              data.plan_pct != null && p.risk_pct > data.plan_pct ? 'bg-amber-500/70' : 'bg-violet-500/60'
-            }`}
-            style={{ height: `${Math.max((p.risk_pct / maxPct) * 100, 3)}%` }}
-            title={`#${p.trade_id} · ${p.date} · risk ${p.risk_pct}% · P&L ${fmtMoney(p.pnl)}`}
-          />
-        ))}
+
+        <div className="relative h-24 flex items-end gap-[2px] border-b border-surface-700">
+          {data.plan_pct != null && (
+            <div
+              className="absolute left-0 right-0 border-t border-dashed border-slate-500/60 pointer-events-none"
+              style={{ bottom: `${(data.plan_pct / maxPct) * 100}%` }}
+            />
+          )}
+          {data.points.map((p, i) => (
+            <div
+              key={p.trade_id}
+              className="flex-1 min-w-[3px] h-full flex items-end cursor-pointer"
+              onMouseEnter={() => setActive(i)}
+              onClick={() => setActive(a => (a === i ? null : i))}
+            >
+              <div
+                className={`w-full rounded-t-sm transition-opacity ${
+                  data.plan_pct != null && p.risk_pct > data.plan_pct ? 'bg-amber-500/70' : 'bg-violet-500/60'
+                } ${active === i ? 'opacity-100 ring-1 ring-white/60' : active != null ? 'opacity-40' : ''}`}
+                style={{ height: `${Math.max((p.risk_pct / maxPct) * 100, 3)}%` }}
+              />
+            </div>
+          ))}
+        </div>
       </div>
 
       <table className="w-full text-xs">

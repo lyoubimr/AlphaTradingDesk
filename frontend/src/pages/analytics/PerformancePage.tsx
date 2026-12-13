@@ -16,6 +16,7 @@ import type {
 } from '../../types/api'
 import { SummaryKPIs } from './components/SummaryKPIs'
 import { RealityKPIs } from './components/RealityKPIs'
+import { KeyFindings, DataQualityBanner } from './components/KeyFindings'
 import { RiskDiscipline, PlanAdherenceCard, TiltCard } from './components/DisciplineBlocks'
 import { EquityCurve } from './components/EquityCurve'
 import { DrawdownChart } from './components/DrawdownChart'
@@ -503,10 +504,44 @@ function StrategySessionMatrix({ data, period }: { data: StrategySessionRow[]; p
   )
 }
 
+type TabId = 'overview' | 'discipline' | 'edge' | 'timing' | 'trades'
+
+const TABS: { id: TabId; label: string; icon: string; hint: string }[] = [
+  { id: 'overview', label: 'Overview', icon: '🧭', hint: 'Where the account stands' },
+  { id: 'discipline', label: 'Discipline', icon: '🎚️', hint: 'Risk, exits, behaviour' },
+  { id: 'edge', label: 'Edge', icon: '🎯', hint: 'Strategies and pairs' },
+  { id: 'timing', label: 'Timing', icon: '🕐', hint: 'Sessions, hours, volatility' },
+  { id: 'trades', label: 'Trades', icon: '📋', hint: 'Best and worst trades' },
+]
+
+function TabBar({ tab, onChange }: { tab: TabId; onChange: (t: TabId) => void }) {
+  return (
+    <div className="sticky top-0 z-20 -mx-4 px-4 py-2 bg-surface-950/90 backdrop-blur border-b border-surface-800">
+      <div className="flex gap-1 overflow-x-auto">
+        {TABS.map(t => (
+          <button
+            key={t.id}
+            onClick={() => onChange(t.id)}
+            title={t.hint}
+            className={`flex items-center gap-1.5 whitespace-nowrap px-3.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+              tab === t.id
+                ? 'bg-violet-600/20 border-violet-500/40 text-violet-200'
+                : 'border-transparent text-slate-500 hover:text-slate-200 hover:bg-surface-800'
+            }`}
+          >
+            <span>{t.icon}</span>{t.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function PerformancePage() {
-  const { activeProfileId: profileId } = useProfile()
+  const { activeProfileId: profileId, activeProfile } = useProfile()
   const [period, setPeriod] = useState<Period>('all')
   const [scope, setScope] = useState<AnalyticsScope>('all')
+  const [tab, setTab] = useState<TabId>('overview')
   const [report, setReport] = useState<PerformanceReport | null>(null)
   const [settings, setSettings] = useState<AnalyticsSettingsOut | null>(null)
   const [loading, setLoading] = useState(false)
@@ -545,10 +580,16 @@ export function PerformancePage() {
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-4">
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <BarChart2 size={18} className="text-violet-400 shrink-0" />
-          <h1 className="text-base font-semibold text-slate-100">Performance Analytics</h1>
-          {loading && <span className="text-xs text-slate-600 ml-1">Refreshing…</span>}
+          <div>
+            <h1 className="text-base font-semibold text-slate-100 leading-tight">Performance Analytics</h1>
+            <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+              {activeProfile?.name ?? 'Profile'}
+              {report && ` · ${report.kpi_all.trades + report.kpi_all.be_excluded} closed trades`}
+              {loading && ' · refreshing…'}
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -603,141 +644,155 @@ export function PerformancePage() {
       )}
 
       {report && (
-        <div className="space-y-4">
-          {/* ── 1. AI Hero ───────────────────────────────────────────────── */}
-          <AIInsightPanel
-            profileId={profileId}
-            period={period}
-            aiEnabled={settings?.config?.ai_enabled ?? false}
-            existing={
-              report.ai_summary
-                ? {
-                    summary: report.ai_summary,
-                    provider: '',
-                    model: '',
-                    tokens_used: null,
-                    generated_at: report.ai_generated_at ?? '',
-                  }
-                : null
-            }
-          />
+        <>
+          <TabBar tab={tab} onChange={setTab} />
+          <div className="space-y-4">
+          {tab === 'overview' && (
+            <>
+              {/* ── Key findings (rule-based) ──────────────────────────── */}
+              <Section title="Key Findings" hint="automatic read of your numbers · segments with 5+ trades only">
+                <KeyFindings report={report} />
+              </Section>
+              <DataQualityBanner report={report} />
 
-          {/* ── 2. Account reality + disciplined KPIs ───────────────────── */}
-          <Section title="Account Reality" hint="all closed trades · break-even excluded">
-            <RealityKPIs kpi={report.kpi_all} disciplined={report.kpi} />
-          </Section>
-
-          <Section title="Key Metrics" hint="disciplined trades only (strategy rules respected)" defaultOpen={false}>
-            <SummaryKPIs kpi={report.kpi} reviewRate={report.review_rate} />
-            {report.direction_bias.length > 0 && (
-              <div className="mt-3 pt-3 border-t border-surface-800">
-                <DirectionBias rows={report.direction_bias} />
-              </div>
-            )}
-          </Section>
-
-          {/* ── 2b. Discipline ───────────────────────────────────────────── */}
-          <Section title="Risk Sizing" hint="risk per trade vs account capital">
-            <RiskDiscipline data={report.risk_profile} />
-          </Section>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Section title="Plan Adherence" hint="how trades ended vs SL / TP">
-              <PlanAdherenceCard data={report.plan_adherence} />
-            </Section>
-            <Section title="After a Loss" hint="behaviour & order of the day">
-              <TiltCard data={report.tilt} />
-            </Section>
-          </div>
-
-          {/* ── 3. Volatility Correlation ─────────────────────────────────── */}
-          <Section title="Volatility Correlation">
-            <ViCorrelation
-              pairData={report.vi_correlation}
-              marketData={report.vi_correlation_market ?? []}
-            />
-          </Section>
-
-          {/* ── 4. Top Strategies ─────────────────────────────────────────────── */}
-          <Section title="Top Strategies" hint={scope === 'disciplined' ? 'disciplined only' : 'all trades, break-even excluded'}>
-            <WRBarChart data={report.wr_by_strategy} />
-          </Section>
-
-          {/* ── 5. TP Hit Rates + R:R Scatter ────────────────────────────── */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Section title="TP Hit Rates">
-              <TPHitRateChart data={report.tp_hit_rates} />
-            </Section>
-            <Section title="R:R — Planned vs Actual">
-              <RRScatterChart data={report.rr_scatter} />
-            </Section>
-          </div>
-
-          {/* ── 6. Equity Curve + Drawdown ───────────────────────────────── */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Section title="Equity Curve">
-              <EquityCurve data={report.equity_curve} />
-            </Section>
-            <Section title="Drawdown">
-              <DrawdownChart data={report.drawdown} />
-            </Section>
-          </div>
-
-          {/* ── 7. WR by Hour + WR by Session ───────────────────────────── */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Section title="WR by Trade Open Hour">
-              <HourlyWRChart data={report.wr_by_hour} />
-            </Section>
-            <Section title="WR by Session">
-              <WRBarChart
-                data={report.wr_by_session.filter(r => r.label !== 'Unknown')}
-                labelTooltips={Object.fromEntries(
-                  ['Asian', 'London', 'Overlap', 'New York', 'Weekend'].map(s => [s, sessionHint(s)])
-                )}
+              {/* ── AI review ──────────────────────────────────────────── */}
+              <AIInsightPanel
+                profileId={profileId}
+                period={period}
+                aiEnabled={settings?.config?.ai_enabled ?? false}
+                existing={
+                  report.ai_summary
+                    ? {
+                        summary: report.ai_summary,
+                        provider: '',
+                        model: '',
+                        tokens_used: null,
+                        generated_at: report.ai_generated_at ?? '',
+                      }
+                    : null
+                }
               />
-            </Section>
-          </div>
 
-          {/* ── 7b. Day × Hour heatmap (full width) ──────────────────────── */}
-          {report.wr_by_day_hour.length > 0 && (
-            <Section title="WR by Day × Hour">
-              <DayHourHeatmap data={report.wr_by_day_hour} />
-            </Section>
+              {/* ── Account reality ────────────────────────────────────── */}
+              <Section title="Account Reality" hint="every closed trade · break-even excluded · disciplined view in small">
+                <RealityKPIs kpi={report.kpi_all} disciplined={report.kpi} />
+              </Section>
+
+              {/* ── Equity + drawdown ──────────────────────────────────── */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Section title="Equity Curve" hint="cumulative P&L, deposits excluded">
+                  <EquityCurve data={report.equity_curve} />
+                </Section>
+                <Section title="Drawdown" hint="from the P&L peak">
+                  <DrawdownChart data={report.drawdown} />
+                </Section>
+              </div>
+            </>
           )}
 
-          {/* ── 8. Pair Leaderboard + Trade Type Distribution ────────────── */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Section title="Pair Leaderboard">
-              <PairLeaderboard rows={report.pair_leaderboard} />
-            </Section>
-            <Section title="Trade Type Distribution">
-              <TradeTypeDist data={report.trade_type_dist} />
-            </Section>
-          </div>
-
-          {/* ── 10. Tag Insights + Repeat Errors ──────────────────────────── */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Section title="Tag Insights">
-              <TagInsights winners={report.top_tags_winners} losers={report.top_tags_losers} />
-            </Section>
-            <Section title="Repeat Errors">
-              <RepeatErrors data={report.repeat_errors} />
-            </Section>
-          </div>
-
-          {/* ── 11. Strategy × Session ─────────────────────────────────── */}
-          {report.wr_by_strategy_session.length > 0 && (
-            <Section title="Strategy × Session">
-              <StrategySessionMatrix data={report.wr_by_strategy_session} period={period} />
-            </Section>
+          {tab === 'discipline' && (
+            <>
+              <Section title="Risk Sizing" hint="risk per trade vs account capital">
+                <RiskDiscipline data={report.risk_profile} />
+              </Section>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Section title="Plan Adherence" hint="how trades ended vs SL / TP">
+                  <PlanAdherenceCard data={report.plan_adherence} />
+                </Section>
+                <Section title="After a Loss" hint="behaviour & order of the day">
+                  <TiltCard data={report.tilt} />
+                </Section>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Section title="TP Hit Rates">
+                  <TPHitRateChart data={report.tp_hit_rates} />
+                </Section>
+                <Section title="R:R — Planned vs Actual">
+                  <RRScatterChart data={report.rr_scatter} />
+                </Section>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Section title="Tag Insights">
+                  <TagInsights winners={report.top_tags_winners} losers={report.top_tags_losers} />
+                </Section>
+                <Section title="Repeat Errors">
+                  <RepeatErrors data={report.repeat_errors} />
+                </Section>
+              </div>
+              <Section title="Disciplined Metrics" hint="only trades where the strategy rules were respected" defaultOpen={false}>
+                <SummaryKPIs kpi={report.kpi} reviewRate={report.review_rate} />
+              </Section>
+            </>
           )}
 
-          {/* ── 12. Top / Worst Trades ─────────────────────────────── */}
-          {(report.top_trades.length > 0 || report.worst_trades.length > 0) && (
-            <Section title="Top / Worst Trades" hint="by realized P&L">
-              <TopWorstTrades top={report.top_trades} worst={report.worst_trades} />
-            </Section>
+          {tab === 'edge' && (
+            <>
+              <Section title="Strategies" hint={scope === 'disciplined' ? 'disciplined trades only' : 'all trades, break-even excluded'}>
+                <WRBarChart data={report.wr_by_strategy} />
+              </Section>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Section title="Pair Leaderboard">
+                  <PairLeaderboard rows={report.pair_leaderboard} />
+                </Section>
+                <Section title="Long vs Short">
+                  {report.direction_bias.length > 0
+                    ? <DirectionBias rows={report.direction_bias} />
+                    : <p className="text-xs text-slate-600 py-4 text-center">No data.</p>}
+                </Section>
+              </div>
+              {report.wr_by_strategy_session.length > 0 && (
+                <Section title="Strategy × Session">
+                  <StrategySessionMatrix data={report.wr_by_strategy_session} period={period} />
+                </Section>
+              )}
+            </>
           )}
-        </div>
+
+          {tab === 'timing' && (
+            <>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Section title="WR by Session">
+                  <WRBarChart
+                    data={report.wr_by_session.filter(r => r.label !== 'Unknown')}
+                    labelTooltips={Object.fromEntries(
+                      ['Asian', 'London', 'Overlap', 'New York', 'Weekend'].map(s => [s, sessionHint(s)])
+                    )}
+                  />
+                </Section>
+                <Section title="WR by Trade Open Hour" hint="UTC">
+                  <HourlyWRChart data={report.wr_by_hour} />
+                </Section>
+              </div>
+              {report.wr_by_day_hour.length > 0 && (
+                <Section title="WR by Day × Hour">
+                  <DayHourHeatmap data={report.wr_by_day_hour} />
+                </Section>
+              )}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <Section title="Trade Duration" hint="scalp < 1h · intraday ≤ 24h · swing">
+                  <TradeTypeDist data={report.trade_type_dist} />
+                </Section>
+                <Section title="Volatility Correlation">
+                  <ViCorrelation
+                    pairData={report.vi_correlation}
+                    marketData={report.vi_correlation_market ?? []}
+                  />
+                </Section>
+              </div>
+            </>
+          )}
+
+          {tab === 'trades' && (
+            (report.top_trades.length > 0 || report.worst_trades.length > 0) ? (
+              <Section title="Top / Worst Trades" hint="by realized P&L">
+                <TopWorstTrades top={report.top_trades} worst={report.worst_trades} />
+              </Section>
+            ) : (
+              <p className="text-xs text-slate-600 py-8 text-center">No closed trades in this period.</p>
+            )
+          )}
+          </div>
+        </>
       )}
     </div>
   )
