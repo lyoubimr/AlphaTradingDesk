@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { RiskDiscipline } from '../pages/analytics/components/DisciplineBlocks'
+import { CurrencyContext } from '../pages/analytics/CurrencyContext'
 import type { RiskProfile } from '../types/api'
 
 const DATA: RiskProfile = {
@@ -43,5 +44,13 @@ describe('RiskDiscipline tooltip', () => {
     expect(screen.getByText('BTCUSD')).toBeTruthy()
     fireEvent.click(columns[2])
     expect(screen.queryByText('BTCUSD')).toBeNull()
+  })
+
+  it('shows the profile currency on money figures', () => {
+    const { container } = render(
+      <CurrencyContext.Provider value="EUR"><RiskDiscipline data={DATA} /></CurrencyContext.Provider>,
+    )
+    fireEvent.mouseEnter(container.querySelectorAll('div.cursor-pointer')[1])
+    expect(screen.getByText('-€101.66 · -1.10R')).toBeTruthy()
   })
 })

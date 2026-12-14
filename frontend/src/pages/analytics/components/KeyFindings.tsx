@@ -2,14 +2,13 @@
 // Deterministic, rule-based read of the report (no AI): the few facts that move the P&L.
 // A segment is only quoted with at least MIN_N trades.
 import type { PerformanceReport } from '../../../types/api'
+import { useMoney } from '../CurrencyContext'
 
 const MIN_N = 5
 
 type Tone = 'good' | 'bad' | 'neutral'
 interface Finding { tone: Tone; icon: string; title: string; detail: string }
-
-const money = (v: number) => `${v >= 0 ? '+' : '-'}${Math.abs(v).toFixed(0)}`
-const fmtR = (v: number | null | undefined) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`)
+type Money = (value: number) => string
 
 function weeklyPnl(report: PerformanceReport): { week: string; pnl: number }[] {
   const byWeek = new Map<string, number>()
@@ -26,20 +25,10 @@ function weeklyPnl(report: PerformanceReport): { week: string; pnl: number }[] {
   return [...byWeek.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([week, pnl]) => ({ week, pnl }))
 }
 
-function buildFindings(report: PerformanceReport): Finding[] {
+function buildFindings(report: PerformanceReport, money: Money): Finding[] {
   const out: Finding[] = []
   const k = report.kpi_all
   if (k.trades === 0) return out
-
-  // 1. Account verdict
-  const verdictTone: Tone = k.total_pnl >= 0 ? 'good' : 'bad'
-  const maxDd = report.drawdown.length > 0 ? Math.min(...report.drawdown.map(d => d.drawdown_pct)) : 0
-  out.push({
-    tone: verdictTone,
-    icon: k.total_pnl >= 0 ? '📈' : '📉',
-    title: `${money(k.total_pnl)} on ${k.trades} scored trades`,
-    detail: `Win rate ${k.wr_pct ?? '—'}%, profit factor ${k.profit_factor?.toFixed(2) ?? '—'}, expectancy ${fmtR(k.expectancy_r)} per trade, max drawdown ${maxDd.toFixed(0)}%.`,
-  })
 
   // 2. Trend: last two weeks
   const weeks = weeklyPnl(report)
@@ -149,7 +138,8 @@ const TONE: Record<Tone, string> = {
 }
 
 export function KeyFindings({ report }: { report: PerformanceReport }) {
-  const findings = buildFindings(report)
+  const money = useMoney()
+  const findings = buildFindings(report, money)
   if (findings.length === 0) return <p className="text-xs text-slate-600 py-4 text-center">Not enough closed trades yet.</p>
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">

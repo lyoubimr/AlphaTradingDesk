@@ -16,7 +16,10 @@ import type {
 } from '../../types/api'
 import { SummaryKPIs } from './components/SummaryKPIs'
 import { RealityKPIs } from './components/RealityKPIs'
+import { useMoney, CurrencyContext } from './CurrencyContext'
 import { KeyFindings, DataQualityBanner } from './components/KeyFindings'
+import { AccountHero } from './components/AccountHero'
+import { WhatIfCard } from './components/WhatIfCard'
 import { RiskDiscipline, PlanAdherenceCard, TiltCard } from './components/DisciplineBlocks'
 import { EquityCurve } from './components/EquityCurve'
 import { DrawdownChart } from './components/DrawdownChart'
@@ -74,6 +77,7 @@ function Section({ title, hint, children, defaultOpen = true }: {
 }
 
 function DirectionBias({ rows }: { rows: DirectionRow[] }) {
+  const money = useMoney()
   if (!rows.length) return <div className="text-slate-600 text-sm py-4 text-center">No data</div>
   return (
     <div className="grid grid-cols-2 gap-3">
@@ -103,7 +107,7 @@ function DirectionBias({ rows }: { rows: DirectionRow[] }) {
               <span>{r.trades} trades</span>
               {r.total_pnl != null && (
                 <span className={pnlColor}>
-                  {r.total_pnl >= 0 ? '+$' : '-$'}{Math.abs(r.total_pnl).toFixed(0)} total
+                  {money(r.total_pnl)} total
                 </span>
               )}
             </div>
@@ -115,6 +119,7 @@ function DirectionBias({ rows }: { rows: DirectionRow[] }) {
 }
 
 function PairLeaderboard({ rows }: { rows: WRByStat[] }) {
+  const money = useMoney()
   if (!rows.length) return <div className="text-slate-600 text-sm py-4 text-center">No data</div>
   // Sort by |total_pnl| desc — surfaces the most financially impactful pairs
   // (both winners and losers), regardless of trade count.
@@ -153,7 +158,7 @@ function PairLeaderboard({ rows }: { rows: WRByStat[] }) {
               {r.trades}tr
             </span>
             <span className={`w-16 shrink-0 text-[10px] font-medium tabular-nums text-right shrink-0 ${pnlColor}`}>
-              {pnl >= 0 ? '+$' : '-$'}{Math.abs(pnl).toFixed(0)}
+              {money(pnl)}
             </span>
             {r.avg_pnl_pct != null && (
               <span
@@ -321,6 +326,7 @@ function ScreenshotSplitLightbox({ state, onClose }: { state: SplitViewState; on
 }
 
 function TopWorstTrades({ top, worst }: { top: TradeSummaryRow[]; worst: TradeSummaryRow[] }) {
+  const money = useMoney()
   const [splitView, setSplitView] = useState<SplitViewState | null>(null)
 
   if (!top.length && !worst.length) {
@@ -345,7 +351,7 @@ function TopWorstTrades({ top, worst }: { top: TradeSummaryRow[]; worst: TradeSu
             {(() => { const DOW = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']; const d = new Date(row.closed_at); return `${DOW[d.getDay()]} ${row.closed_at}` })()}
           </span>
           <span className={`text-xs font-bold tabular-nums shrink-0 ${pnlColor}`}>
-            {pnl >= 0 ? '+$' : '-$'}{Math.abs(pnl).toFixed(0)}
+            {money(pnl)}
           </span>
         </div>
         {row.strategy_name && (
@@ -576,7 +582,13 @@ export function PerformancePage() {
     )
   }
 
+  const currency = report?.currency ?? activeProfile?.currency ?? null
+  const invested = activeProfile
+    ? Number(activeProfile.capital_start) + Number(activeProfile.total_deposited ?? 0)
+    : null
+
   return (
+    <CurrencyContext.Provider value={currency}>
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-4">
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -649,6 +661,8 @@ export function PerformancePage() {
           <div className="space-y-4">
           {tab === 'overview' && (
             <>
+              <AccountHero report={report} investedCapital={invested} />
+
               {/* ── Key findings (rule-based) ──────────────────────────── */}
               <Section title="Key Findings" hint="automatic read of your numbers · segments with 5+ trades only">
                 <KeyFindings report={report} />
@@ -672,6 +686,11 @@ export function PerformancePage() {
                     : null
                 }
               />
+
+              {/* ── What-if replay ─────────────────────────────────────── */}
+              <Section title="What If You Had Followed These Rules?" hint="your rules replayed on your own history">
+                <WhatIfCard data={report.what_if} />
+              </Section>
 
               {/* ── Account reality ────────────────────────────────────── */}
               <Section title="Account Reality" hint="every closed trade · break-even excluded · disciplined view in small">
@@ -795,5 +814,6 @@ export function PerformancePage() {
         </>
       )}
     </div>
+    </CurrencyContext.Provider>
   )
 }

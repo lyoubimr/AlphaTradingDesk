@@ -110,7 +110,7 @@ MIN_SAMPLE = 5
 _PROMPT_INSTRUCTIONS = """You are a trading performance coach reviewing one trader's closed trades. Be direct, specific and useful: the trader wants to know what really happened, what costs money, and what to change next week.
 
 RULES
-1. English only. Use ONLY figures from the DATA block, copied exactly. Never invent, re-round or extrapolate.
+1. English only. Use ONLY figures from the DATA block, copied exactly. Never invent, re-round or extrapolate. Attach the account currency to every money amount (e.g. -118.21 EUR or -€118.21); R multiples and percentages carry no currency.
 2. TWO VIEWS. "ACCOUNT REALITY" is what really happened (every closed trade except break-even). "DISCIPLINED VIEW" is how the system performs when its rules are followed. Never present disciplined figures as the account result; when they differ strongly, say so and explain the gap with the data.
 3. SAMPLE SIZE: rows tagged [n<5] have too few trades to conclude anything. Never use them in "What's working", "What needs fixing" or "Actions". They may only appear under "Too early to tell".
 4. Call a segment an edge or a weakness only if it has at least 5 trades and clearly differs from the account average.
@@ -119,7 +119,9 @@ RULES
 7. Behaviour findings (risk above plan, trading after losses, order of the day, manual exits) are as important as setup findings. State them only when the DATA block shows them. Never state psychological causes that the data does not show.
 8. DATA GAPS are not behaviour: trades listed as "Unassigned" simply have no strategy recorded yet, and plan-adherence figures depend on the SL/TP recorded in the journal. Mention such a gap at most once, under "Too early to tell".
 9. Never repeat the same finding in two sections. Quote strategy, session and volatility-bucket names exactly as given; do not interpret them.
-10. Every action must be a concrete rule the trader can apply and check (a number plus a condition, e.g. a risk cap, a daily trade limit, a pair to pause), tied to a figure from the DATA block.
+10. Every action must be a concrete rule the trader can apply and check (a number plus a condition, e.g. a risk cap, a stop rule after consecutive losses, a pair to pause), tied to a figure from the DATA block.
+11. WHAT-IF REPLAY gives the measured effect of candidate rules on this very history. Prefer actions backed by it, quote their P&L impact exactly, and never invent an impact that is not listed. A risk cap shrinks position sizes, it does not remove trades: describe it as such. Rules marked "from your Goals" are limits the trader has already configured: report what they would have saved, never propose them as new rules.
+12. Keep every figure attached to its own label. Money amounts carry the currency; "R" is a multiple of the risk taken and "%" a rate. Never present a money amount as an R multiple, and never combine figures from different blocks into a new one.
 
 OUTPUT FORMAT (Markdown only; start directly with the first heading; no intro, no outro):
 ## 🧭 Verdict
@@ -131,8 +133,8 @@ One or two sentences: the state of the account with its key figures and the main
 - 🔹 **Short label** — one sentence with the key figures (n trades), ordered by money impact.
 (2 to 4 bullets)
 ## 🎯 Actions
-1. 🔹 **Imperative rule** — why, tied to a figure above.
-(exactly 3 numbered actions, each based on a finding with at least 5 trades)
+1. 🔹 **Imperative rule** — why, with the figure or what-if impact that supports it.
+(exactly 3 numbered actions written as "1. 🔹 **Rule** — reason": a digit, a dot, a space, then the emoji; never glue the digit to the emoji; each based on a finding with at least 5 trades)
 ## 🔎 Too early to tell
 - 🔹 **Label** — n trades, what to keep tracking.
 (0 to 3 bullets; omit this whole section if there is nothing)
@@ -147,6 +149,16 @@ def _n(trades: int) -> str:
 
 def _fmt_r(value: float | None) -> str:
     return "N/A" if value is None else f"{value:+.2f}R"
+
+
+def _with_currency(lines: list[str], currency: str | None) -> list[str]:
+    """Append the account currency to every 'PnL <number>' / 'P&L <number>' so money is never read as R."""
+    if not currency:
+        return lines
+    pattern = re.compile(
+        rf"((?:PnL|P&L)(?:/trade)?:? )([+-]?\d+(?:\.\d+)?)(?! {re.escape(currency)})(?=[\s|)\[]|$)"
+    )
+    return [pattern.sub(lambda m: f"{m.group(1)}{m.group(2)} {currency}", ln) for ln in lines]
 
 
 def _weekly_lines(report: PerformanceReport) -> list[str]:
@@ -191,6 +203,21 @@ def _behaviour_lines(report: PerformanceReport) -> list[str]:
     return lines
 
 
+def _what_if_lines(report: PerformanceReport) -> list[str]:
+    if not report.what_if:
+        return []
+    lines = [
+        "",
+        "━━━ 🧪 WHAT-IF REPLAY (each rule applied alone to this history, same outcomes assumed) ━━━",
+    ]
+    cur = f" {report.currency}" if report.currency else ""
+    for s in report.what_if:
+        lines.append(
+            f"  {s.rule}: {s.trades_affected} trades affected | P&L {s.pnl_before}{cur} → {s.pnl_after}{cur} ({s.impact:+.2f}{cur})"
+        )
+    return lines
+
+
 def _build_prompt(report: PerformanceReport) -> str:
     kpi = report.kpi
     real = report.kpi_all
@@ -198,6 +225,7 @@ def _build_prompt(report: PerformanceReport) -> str:
     # Max drawdown
     max_dd_pct = min((p.drawdown_pct for p in report.drawdown), default=0.0) if report.drawdown else 0.0
     scope_label = "all trades, break-even excluded" if report.scope == "all" else "disciplined trades only"
+    cur = f" {report.currency}" if report.currency else ""
 
     lines = [
         _PROMPT_INSTRUCTIONS,
@@ -205,24 +233,26 @@ def _build_prompt(report: PerformanceReport) -> str:
         "=== DATA ===",
         "",
         f"📅 Period: {report.period} | Breakdown sections below use: {scope_label}",
+        f"💱 Account currency (all money figures below): {report.currency or 'not set'}",
         "",
         "━━━ 🏦 ACCOUNT REALITY (every closed trade except break-even) ━━━",
         f"🔢 Scored trades: {real.trades} ({real.wins} wins / {real.losses} losses; {real.be_excluded} break-even excluded)",
         f"🎯 Win rate: {real.wr_pct}% | Profit factor: {real.profit_factor} | Expectancy: {_fmt_r(real.expectancy_r)}",
-        f"💰 Avg win: {_fmt_r(real.avg_win_r)} ({real.avg_win_pnl}) | Avg loss: {_fmt_r(real.avg_loss_r)} ({real.avg_loss_pnl})",
+        f"💰 Avg win: {_fmt_r(real.avg_win_r)} ({real.avg_win_pnl}{cur}) | Avg loss: {_fmt_r(real.avg_loss_r)} ({real.avg_loss_pnl}{cur})",
         f"💵 Total P&L: {real.total_pnl} | Max drawdown: {max_dd_pct:.1f}%",
         f"🔥 Current streak: {real.current_streak} | Best win streak: {real.best_win_streak} | Worst loss streak: {real.worst_loss_streak}",
         "",
         "━━━ ✅ DISCIPLINED VIEW (strategy rules respected, break-even excluded) ━━━",
         f"🔢 Total trades: {kpi.total_trades} | Disciplined: {kpi.disciplined_trades}",
         f"🎯 Disciplined WR: {kpi.disciplined_wr}% | Raw WR: {kpi.raw_wr}%",
-        f"⚖️  Profit factor: {kpi.profit_factor} | Expectancy: {kpi.expectancy} per trade ({_fmt_r(kpi.expectancy_r)})",
-        f"💰 Avg win: {kpi.avg_win_pnl} | Avg loss: {kpi.avg_loss_pnl} | Implied R:R: {rr}",
+        f"⚖️  Profit factor: {kpi.profit_factor} | Expectancy: {kpi.expectancy}{cur} per trade ({_fmt_r(kpi.expectancy_r)})",
+        f"💰 Avg win: {kpi.avg_win_pnl}{cur} | Avg loss: {kpi.avg_loss_pnl}{cur} | Implied R:R: {rr}",
     ]
     weekly = _weekly_lines(report)
     if len(weekly) > 1:
         lines += ["", "━━━ 📆 WEEKLY P&L (all closed trades, by close date) ━━━", *weekly]
     lines += _behaviour_lines(report)
+    lines += _what_if_lines(report)
     lines += [
         "",
         "━━━ 🕐 SESSIONS ━━━",
@@ -280,12 +310,12 @@ def _build_prompt(report: PerformanceReport) -> str:
     if report.top_trades:
         lines += ["", "━━━ 🏆 BEST TRADES ━━━"]
         for tr in report.top_trades[:3]:
-            lines.append(f"  {tr.pair} {tr.direction} | {tr.session_tag} | PnL +${tr.realized_pnl:.0f} | {tr.strategy_name or 'no strat'}")
+            lines.append(f"  {tr.pair} {tr.direction} | {tr.session_tag} | PnL {tr.realized_pnl:+.0f} | {tr.strategy_name or 'no strat'}")
 
     if report.worst_trades:
         lines += ["", "━━━ 💀 WORST TRADES ━━━"]
         for tr in report.worst_trades[:3]:
-            lines.append(f"  {tr.pair} {tr.direction} | {tr.session_tag} | PnL ${tr.realized_pnl:.0f} | {tr.strategy_name or 'no strat'}")
+            lines.append(f"  {tr.pair} {tr.direction} | {tr.session_tag} | PnL {tr.realized_pnl:+.0f} | {tr.strategy_name or 'no strat'}")
             if tr.close_notes:
                 lines.append(f"    Note: {tr.close_notes[:120]}")
 
@@ -296,7 +326,7 @@ def _build_prompt(report: PerformanceReport) -> str:
         "",
         "Write the review now, strictly in the OUTPUT FORMAT.",
     ]
-    return "\n".join(lines)
+    return "\n".join(_with_currency(lines, report.currency))
 
 
 # ── Provider API calls ────────────────────────────────────────────────────────

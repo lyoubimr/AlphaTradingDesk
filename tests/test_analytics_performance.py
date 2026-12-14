@@ -108,6 +108,69 @@ class TestDrawdownWithDeposits:
         assert dd["drawdown_pct"] == expected
 
 
+class TestWhatIfReplay:
+    def test_rules_are_replayed_on_the_history(self, client: TestClient, db_session: Session):
+        profile, payload = _setup(db_session, "WhatIfBroker")
+        oversized = {**payload, "risk_pct_override": "4"}   # twice the 2% plan
+        # one day: loss, loss, then a win that the "stop after 2 losses" rule would have skipped
+        _trade(client, oversized, "49000")
+        _trade(client, payload, "49000")
+        win = _trade(client, payload, "51000")
+        for _ in range(2):
+            _trade(client, payload, "51000")
+
+        report = _report(client, profile)
+        scenarios = {s["id"]: s for s in report["what_if"]}
+
+        cap = scenarios["risk_cap"]
+        assert cap["trades_affected"] >= 1 and cap["impact"] > 0   # shrinking a loser helps
+
+        stop = scenarios["daily_loss_stop"]
+        assert stop["trades_affected"] == 3
+        # skipped = every trade after the 2nd loss: the 3 wins
+        assert stop["impact"] < 0 and win["realized_pnl"] is not None
+
+        for s in scenarios.values():
+            assert s["impact"] == round(s["pnl_after"] - s["pnl_before"], 2)
+        assert "combined" in scenarios
+
+    def test_daily_limits_come_from_goals_not_from_analytics(
+        self, client: TestClient, db_session: Session
+    ):
+        from src.core.models.goals import ProfileGoal
+
+        profile, payload = _setup(db_session, "WhatIfGoalsBroker")
+        for exit_price in ("49000", "51000", "51000", "51000", "51000"):
+            _trade(client, payload, exit_price)
+
+        scenarios = {s["id"] for s in _report(client, profile)["what_if"]}
+        assert "goal_max_trades" not in scenarios and "goal_daily_loss" not in scenarios
+        assert "max_trades_day" not in scenarios      # no hard-coded duplicate of the Goals cap
+
+        db_session.add(ProfileGoal(
+            profile_id=profile.id, period="daily", goal_pct=Decimal("5"),
+            limit_pct=Decimal("-1"), max_trades=2, is_active=True,
+        ))
+        db_session.flush()
+        report = _report(client, profile)
+        by_id = {s["id"]: s for s in report["what_if"]}
+        assert by_id["goal_max_trades"]["trades_affected"] == 3      # 5 trades in a day, cap 2
+        assert "Goals" in by_id["goal_max_trades"]["rule"]
+        # 1st trade loses ~2% of the account, beyond the -1% daily limit: the rest of the day is skipped
+        assert by_id["goal_daily_loss"]["trades_affected"] == 4
+        assert by_id["goal_daily_loss"]["impact"] < 0               # it skipped four winners
+
+    def test_not_enough_trades_gives_no_scenarios(self, client: TestClient, db_session: Session):
+        profile, payload = _setup(db_session, "WhatIfFewBroker")
+        _trade(client, payload, "51000")
+        assert _report(client, profile)["what_if"] == []
+
+    def test_report_carries_the_profile_currency(self, client: TestClient, db_session: Session):
+        profile, payload = _setup(db_session, "CurrencyBroker")
+        _trade(client, payload, "51000")
+        assert _report(client, profile)["currency"] == profile.currency
+
+
 class TestDisciplineBlocks:
     def test_risk_profile_plan_adherence_and_tilt(self, client: TestClient, db_session: Session):
         profile, payload = _setup(db_session, "DisciplineBroker")

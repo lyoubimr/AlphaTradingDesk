@@ -2,6 +2,7 @@
 // Compact KPI row with info tooltips
 import { HelpCircle } from 'lucide-react'
 import type { AnalyticsKPISummary, ReviewRateOut } from '../../../types/api'
+import { useMoney } from '../CurrencyContext'
 
 interface Props { kpi: AnalyticsKPISummary; reviewRate?: ReviewRateOut }
 
@@ -41,6 +42,7 @@ function KPICard({ label, value, sub, color, tip }: KPICardProps) {
 }
 
 export function SummaryKPIs({ kpi, reviewRate }: Props) {
+  const money = useMoney()
   const wrColor = kpi.disciplined_wr == null ? 'text-slate-400'
     : kpi.disciplined_wr >= 55 ? 'text-emerald-400'
     : kpi.disciplined_wr >= 45 ? 'text-amber-400' : 'text-red-400'
@@ -79,9 +81,9 @@ export function SummaryKPIs({ kpi, reviewRate }: Props) {
       />
       <KPICard
         label="Expectancy"
-        value={kpi.expectancy != null ? `${kpi.expectancy >= 0 ? '+$' : '-$'}${Math.abs(kpi.expectancy).toFixed(0)}` : '—'}
+        value={kpi.expectancy != null ? money(kpi.expectancy) : '—'}
         sub={kpi.avg_win_pnl != null && kpi.avg_loss_pnl != null
-          ? `W: +$${kpi.avg_win_pnl.toFixed(0)} · L: -$${Math.abs(kpi.avg_loss_pnl).toFixed(0)}`
+          ? `W: ${money(kpi.avg_win_pnl)} · L: ${money(kpi.avg_loss_pnl)}`
           : undefined}
         color={exColor}
         tip="Average monetary gain per disciplined trade. Formula: (WR × avg_win) + (LR × avg_loss). Positive = edge."
