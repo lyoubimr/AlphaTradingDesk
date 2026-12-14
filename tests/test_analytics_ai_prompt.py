@@ -78,6 +78,7 @@ def test_prompt_carries_reality_behaviour_and_weekly_blocks_with_sample_flags():
         RiskProfile,
         TiltReport,
         TiltRow,
+        WhatIfScenario,
     )
 
     report = _report().model_copy(update={
@@ -96,11 +97,18 @@ def test_prompt_carries_reality_behaviour_and_weekly_blocks_with_sample_flags():
             EquityPoint(date="2026-12-08", trade_id=2, pnl=-30.0, cumulative_pnl=-20.0),
         ],
     })
-    prompt = _build_prompt(report)
+    prompt = _build_prompt(report.model_copy(update={
+        "currency": "EUR",
+        "what_if": [WhatIfScenario(id="daily_loss_stop", rule="Stop trading for the day after 2 losses",
+                                   trades_affected=8, pnl_before=-49.51, pnl_after=13.49, impact=63.0)],
+    }))
 
+    assert "Account currency (all money figures below): EUR" in prompt
+    assert "WHAT-IF REPLAY" in prompt
+    assert "Stop trading for the day after 2 losses: 8 trades affected | P&L -49.51 EUR → 13.49 EUR (+63.00 EUR)" in prompt
     assert "ACCOUNT REALITY" in prompt and "Win rate: 42.4%" in prompt and "3 break-even excluded" in prompt
     assert "Plan 12.0% | average 19.3% | max 48.2% | over plan: 20/33" in prompt
     assert "Manual winners captured 24.9% of planned R" in prompt
-    assert "2026-W49: 1 trades | P&L +10.00 [n<5]" in prompt
+    assert "2026-W49: 1 trades | P&L +10.00 EUR [n<5]" in prompt
     risk_row = next(ln for ln in prompt.splitlines() if ln.strip().startswith("Risk >30%"))
     assert f"[n<{MIN_SAMPLE}]" in risk_row

@@ -108,6 +108,43 @@ class TestDrawdownWithDeposits:
         assert dd["drawdown_pct"] == expected
 
 
+class TestWhatIfReplay:
+    def test_rules_are_replayed_on_the_history(self, client: TestClient, db_session: Session):
+        profile, payload = _setup(db_session, "WhatIfBroker")
+        oversized = {**payload, "risk_pct_override": "4"}   # twice the 2% plan
+        # one day: loss, loss, then a win that the "stop after 2 losses" rule would have skipped
+        _trade(client, oversized, "49000")
+        _trade(client, payload, "49000")
+        win = _trade(client, payload, "51000")
+        for _ in range(2):
+            _trade(client, payload, "51000")
+
+        report = _report(client, profile)
+        scenarios = {s["id"]: s for s in report["what_if"]}
+
+        cap = scenarios["risk_cap"]
+        assert cap["trades_affected"] >= 1 and cap["impact"] > 0   # shrinking a loser helps
+
+        stop = scenarios["daily_loss_stop"]
+        assert stop["trades_affected"] == 3
+        # skipped = every trade after the 2nd loss: the 3 wins
+        assert stop["impact"] < 0 and win["realized_pnl"] is not None
+
+        for s in scenarios.values():
+            assert s["impact"] == round(s["pnl_after"] - s["pnl_before"], 2)
+        assert "combined" in scenarios
+
+    def test_not_enough_trades_gives_no_scenarios(self, client: TestClient, db_session: Session):
+        profile, payload = _setup(db_session, "WhatIfFewBroker")
+        _trade(client, payload, "51000")
+        assert _report(client, profile)["what_if"] == []
+
+    def test_report_carries_the_profile_currency(self, client: TestClient, db_session: Session):
+        profile, payload = _setup(db_session, "CurrencyBroker")
+        _trade(client, payload, "51000")
+        assert _report(client, profile)["currency"] == profile.currency
+
+
 class TestDisciplineBlocks:
     def test_risk_profile_plan_adherence_and_tilt(self, client: TestClient, db_session: Session):
         profile, payload = _setup(db_session, "DisciplineBroker")

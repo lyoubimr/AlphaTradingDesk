@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseAISummary, splitInline } from '../pages/analytics/components/parseAISummary'
+import { parseAISummary, splitInline, splitLead } from '../pages/analytics/components/parseAISummary'
 
 const NEW_FORMAT = `## ✅ What's working
 - 🌞 **Fib 0.618 retest** — 6 trades, 66.7% WR.
@@ -32,6 +32,30 @@ describe('parseAISummary', () => {
     const sections = parseAISummary('## ✅ Empty\n---\n## 🎯 Actions\nJust text')
     expect(sections).toHaveLength(1)
     expect(sections[0].items[0].text).toBe('Just text')
+  })
+
+  it('reads actions where the model glued the number to the emoji, and keeps plain "- 5 trades" bullets', () => {
+    const glued = `#### 🎯 Actions\n- 1🔹 **Cap risk at 15%** – eliminates the 6 trades.\n- 2🔹 **Skip Weekend** – prevents the loss.\n## ⚠️ Fix\n- 5 trades lost more than 30%`
+    const [actions, fix] = parseAISummary(glued)
+    expect(actions.tone).toBe('action')
+    expect(actions.items.every(i => i.ordered)).toBe(true)
+    expect(actions.items[0].text.startsWith('🔹 **Cap risk at 15%**')).toBe(true)
+    expect(fix.items[0]).toEqual({ ordered: false, text: '5 trades lost more than 30%' })
+  })
+
+  it('reads the verdict section', () => {
+    const [verdict] = parseAISummary('## 🧭 Verdict\nThe account lost 49.51 over 33 trades.')
+    expect(verdict.tone).toBe('verdict')
+  })
+})
+
+describe('splitLead', () => {
+  it('separates emoji, bold title and explanation whatever the dash used', () => {
+    expect(splitLead('🔹 **Cap risk** – cuts the 118.21 loss')).toEqual({
+      emoji: '🔹', title: 'Cap risk', rest: 'cuts the 118.21 loss',
+    })
+    expect(splitLead('**Rule**: why')).toEqual({ emoji: '', title: 'Rule', rest: 'why' })
+    expect(splitLead('no bold here')).toBeNull()
   })
 })
 

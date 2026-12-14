@@ -2,6 +2,7 @@
 // What really happened on the account: every closed trade except break-even.
 // The disciplined view (strategy_broken trades removed) is shown as a secondary line.
 import { InfoTip } from './SummaryKPIs'
+import { useMoney } from '../CurrencyContext'
 import type { AnalyticsKPISummary, KPIReality } from '../../../types/api'
 
 interface CardProps { label: string; value: string; sub?: string; color: string; tip: string; compact?: boolean }
@@ -21,9 +22,9 @@ function Card({ label, value, sub, color, tip, compact }: CardProps) {
 
 const fmtR = (v: number | null | undefined) =>
   v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`
-const fmtMoney = (v: number) => `${v >= 0 ? '+' : '-'}${Math.abs(v).toFixed(2)}`
 
 export function RealityKPIs({ kpi, disciplined }: { kpi: KPIReality; disciplined: AnalyticsKPISummary }) {
+  const fmtMoney = useMoney()
   const wrColor = kpi.wr_pct == null ? 'text-slate-400'
     : kpi.wr_pct >= 55 ? 'text-emerald-400' : kpi.wr_pct >= 45 ? 'text-amber-400' : 'text-red-400'
   const pfColor = kpi.profit_factor == null ? 'text-slate-400'

@@ -3,6 +3,7 @@
 // 6 buckets: Dead / Calm / Normal / Trending / Active / Extreme
 import { useState } from 'react'
 import type { VIBucket } from '../../../types/api'
+import { useMoney } from '../CurrencyContext'
 import { InfoTip } from './SummaryKPIs'
 
 interface Props {
@@ -24,6 +25,7 @@ const BUCKET_META: Record<string, {
 const BUCKET_ORDER = ['Dead', 'Calm', 'Normal', 'Trending', 'Active', 'Extreme'] as const
 
 function BucketsGrid({ data }: { data: VIBucket[] }) {
+  const money = useMoney()
   if (!data || data.length === 0) return (
     <div className="text-slate-600 text-sm py-6 text-center">
       No volatility data — VI snapshots may not overlap with your trades.
@@ -80,7 +82,7 @@ function BucketsGrid({ data }: { data: VIBucket[] }) {
             <div className="flex justify-between text-[10px]">
               <div>
                 <div className="font-semibold tabular-nums" style={{ color: pnlColor }}>
-                  {pnl >= 0 ? '+$' : '-$'}{Math.abs(pnl).toFixed(0)}
+                  {money(pnl)}
                 </div>
                 <div style={{ color: '#475569' }} className="text-[8px]">avg PnL</div>
               </div>

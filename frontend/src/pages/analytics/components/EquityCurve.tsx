@@ -3,6 +3,7 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import type { EquityPoint } from '../../../types/api'
+import { useMoney } from '../CurrencyContext'
 
 interface Props { data: EquityPoint[] }
 
@@ -20,6 +21,7 @@ const EquityTooltip = ({ active, payload, label }: {
   payload?: { value: number }[]
   label?: string
 }) => {
+  const money = useMoney()
   if (!active || !payload?.length) return null
   const val = payload[0].value
   const color = val >= 0 ? '#10b981' : '#ef4444'
@@ -29,7 +31,7 @@ const EquityTooltip = ({ active, payload, label }: {
   return (
     <div style={{ background: '#16162a', border: '1px solid #1e1e35', borderRadius: 8, fontSize: 11, padding: '6px 10px' }}>
       <div style={{ color: '#64748b', marginBottom: 2 }}>{dateStr}</div>
-      <div style={{ color }}>PnL {val >= 0 ? '+' : ''}{val.toFixed(2)}</div>
+      <div style={{ color }}>PnL {money(val, { decimals: 2 })}</div>
     </div>
   )
 }

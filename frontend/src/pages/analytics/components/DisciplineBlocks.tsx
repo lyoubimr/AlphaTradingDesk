@@ -1,11 +1,11 @@
 // ── Discipline blocks ─────────────────────────────────────────────────────────
 // Risk sizing vs plan, how trades ended vs the plan, and behaviour after losses.
 import { useState } from 'react'
+import { useMoney } from '../CurrencyContext'
 import type { PlanAdherence, RiskProfile, TiltReport, TiltRow } from '../../../types/api'
 
 const fmtR = (v: number | null | undefined) =>
   v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`
-const fmtMoney = (v: number) => `${v >= 0 ? '+' : '-'}${Math.abs(v).toFixed(2)}`
 const pnlColor = (v: number) => (v >= 0 ? 'text-emerald-400' : 'text-red-400')
 
 function Stat({ label, value, color = 'text-slate-200' }: { label: string; value: string; color?: string }) {
@@ -26,6 +26,7 @@ function Empty({ text }: { text: string }) {
 export function RiskDiscipline({ data }: { data: RiskProfile }) {
   // Instant custom tooltip (native `title` waits ~1s). Click also pins it on touch screens.
   const [active, setActive] = useState<number | null>(null)
+  const fmtMoney = useMoney()
   if (data.trades === 0) return <Empty text="No trade with a usable risk amount in this period." />
   const maxPct = Math.max(data.max_pct ?? 0, data.plan_pct ?? 0, 1)
   const overColor = data.over_plan_count > 0 ? 'text-amber-400' : 'text-emerald-400'
@@ -71,7 +72,7 @@ export function RiskDiscipline({ data }: { data: RiskProfile }) {
             <div className="flex items-center justify-between text-xs tabular-nums">
               <span className="text-slate-400">Result</span>
               <span className={`font-semibold ${pnlColor(hovered.pnl)}`}>
-                {fmtMoney(hovered.pnl)}{hovered.r_multiple != null && ` · ${fmtR(hovered.r_multiple)}`}
+                {fmtMoney(hovered.pnl, { decimals: 2 })}{hovered.r_multiple != null && ` · ${fmtR(hovered.r_multiple)}`}
               </span>
             </div>
           </div>
@@ -179,6 +180,7 @@ export function PlanAdherenceCard({ data }: { data: PlanAdherence }) {
 // ── Tilt / behaviour after losses ─────────────────────────────────────────────
 
 function TiltTable({ title, rows }: { title: string; rows: TiltRow[] }) {
+  const fmtMoney = useMoney()
   if (rows.length === 0) return null
   return (
     <div>

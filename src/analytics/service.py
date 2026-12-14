@@ -53,6 +53,7 @@ from src.analytics.schemas import (
     TradeSummaryRow,
     TradeTypeRow,
     VIBucket,
+    WhatIfScenario,
     WRByDayHour,
     WRByHour,
     WRByStat,
@@ -328,6 +329,11 @@ def compute_performance_report(
     risk_profile = _compute_risk_profile(profile, panel, capital_map)
     plan_adherence = _compute_plan_adherence(panel)
     tilt = _compute_tilt(panel, reality)
+    # In the "all" scope the break-even trades are outside the replay but still part of the net result
+    untouched = (
+        sum(float(t["realized_pnl"]) for t in trades if t["is_be"]) if scope == "all" else 0.0
+    )
+    what_if = _compute_what_if(profile, panel, capital_map, untouched)
     # ── AI cache lookup ────────────────────────────────────────────────────
     ai_summary: str | None = None
     ai_generated_at: str | None = None
@@ -344,12 +350,14 @@ def compute_performance_report(
         profile_id=profile_id,
         period=period,
         scope=scope,
+        currency=profile.currency,
         generated_at=datetime.now(UTC).replace(tzinfo=None).isoformat(),
         kpi=kpi,
         kpi_all=kpi_all,
         risk_profile=risk_profile,
         plan_adherence=plan_adherence,
         tilt=tilt,
+        what_if=what_if,
         equity_curve=equity_curve,
         wr_by_strategy=wr_by_strategy,
         wr_by_session=wr_by_session,
@@ -1451,6 +1459,122 @@ def _compute_tilt(panel: list[dict], reality: list[dict]) -> TiltReport:
         reentry_30m=_tilt_row("Re-entry ≤30 min after a loss", reentry) if reentry else None,
         by_daily_order=by_daily_order,
     )
+
+
+# ── What-if replay ────────────────────────────────────────────────────────────
+
+_MAX_LOSSES_PER_DAY = 2
+_MAX_TRADES_PER_DAY = 2
+
+
+def _replay(
+    trades: list[dict],
+    *,
+    risk_cap: float | None = None,
+    capital_map: dict[int, float] | None = None,
+    skip_after_losses: int | None = None,
+    max_per_day: int | None = None,
+    skip_ids: set[int] | None = None,
+) -> tuple[float, int]:
+    """Replay the trades (oldest entry first) under a rule set. Returns (P&L after, trades affected).
+
+    A trade is "affected" when it is skipped, or when its size is scaled down by the risk cap.
+    Outcomes are assumed identical: a scaled trade keeps its R multiple.
+    """
+    total = 0.0
+    affected = 0
+    per_day: dict[str, list[float]] = {}
+    for t in sorted((x for x in trades if x.get("entry_date")), key=lambda x: x["entry_date"]):
+        pnl = float(t["realized_pnl"])
+        if skip_ids and t["id"] in skip_ids:
+            affected += 1
+            continue
+        day = per_day.setdefault(t["entry_date"].strftime("%Y-%m-%d"), [])
+        losses_today = sum(1 for p in day if p < 0)
+        if (skip_after_losses is not None and losses_today >= skip_after_losses) or (
+            max_per_day is not None and len(day) >= max_per_day
+        ):
+            affected += 1
+            continue
+        day.append(pnl)  # the original outcome drives the day's loss count
+        if risk_cap is not None and capital_map is not None:
+            capital = capital_map.get(t["id"])
+            risk = float(t["risk_amount"]) if t.get("risk_amount") else 0.0
+            if capital and capital > 0 and risk > 0:
+                risk_pct = risk / capital * 100
+                if risk_pct > risk_cap:
+                    pnl *= risk_cap / risk_pct
+                    affected += 1
+        total += pnl
+    return total, affected
+
+
+def _compute_what_if(
+    profile: Profile,
+    trades: list[dict],
+    capital_map: dict[int, float],
+    untouched_pnl: float = 0.0,
+) -> list[WhatIfScenario]:
+    """Rules replayed on the history — turns advice into figures (same outcomes assumed).
+
+    untouched_pnl: P&L of trades outside the replayed population (e.g. break-even trades),
+    added to before/after so the baseline matches the account's net result.
+    """
+    if len(trades) < 5:
+        return []
+    before = sum(float(t["realized_pnl"]) for t in trades) + untouched_pnl
+    scenarios: list[WhatIfScenario] = []
+
+    def add(sid: str, rule: str, after: float, affected: int) -> None:
+        if affected > 0:
+            after += untouched_pnl
+            scenarios.append(WhatIfScenario(
+                id=sid, rule=rule, trades_affected=affected,
+                pnl_before=round(before, 2), pnl_after=round(after, 2), impact=round(after - before, 2),
+            ))
+
+    cap = float(profile.risk_percentage_default) if profile.risk_percentage_default else None
+    if cap:
+        after, n = _replay(trades, risk_cap=cap, capital_map=capital_map)
+        add("risk_cap", f"Never risk more than {cap:g}% of the account on one trade (size scaled down)", after, n)
+
+    after, n = _replay(trades, skip_after_losses=_MAX_LOSSES_PER_DAY)
+    add("daily_loss_stop", f"Stop trading for the day after {_MAX_LOSSES_PER_DAY} losses", after, n)
+
+    after, n = _replay(trades, max_per_day=_MAX_TRADES_PER_DAY)
+    add("max_trades_day", f"Take at most {_MAX_TRADES_PER_DAY} trades per day", after, n)
+
+    by_pair: dict[str, list[dict]] = {}
+    by_session: dict[str, list[dict]] = {}
+    for t in trades:
+        by_pair.setdefault(t["pair"], []).append(t)
+        by_session.setdefault(t["session_tag"] or "Unknown", []).append(t)
+
+    def worst(groups: dict[str, list[dict]]) -> tuple[str, list[dict]] | None:
+        eligible = [(k, v) for k, v in groups.items() if len(v) >= 5 and k != "Unknown"]
+        if not eligible:
+            return None
+        key, items = min(eligible, key=lambda kv: sum(float(t["realized_pnl"]) for t in kv[1]))
+        return (key, items) if sum(float(t["realized_pnl"]) for t in items) < 0 else None
+
+    if (w := worst(by_pair)) is not None:
+        after, n = _replay(trades, skip_ids={t["id"] for t in w[1]})
+        add("pause_pair", f"Stop trading {w[0]} (your weakest pair, {len(w[1])} trades)", after, n)
+    if (w := worst(by_session)) is not None:
+        after, n = _replay(trades, skip_ids={t["id"] for t in w[1]})
+        add("pause_session", f"Skip the {w[0]} session (your weakest, {len(w[1])} trades)", after, n)
+
+    if cap:
+        after, n = _replay(
+            trades, risk_cap=cap, capital_map=capital_map, skip_after_losses=_MAX_LOSSES_PER_DAY
+        )
+        add(
+            "combined",
+            f"Risk cap {cap:g}% + stop after {_MAX_LOSSES_PER_DAY} losses a day, together",
+            after,
+            n,
+        )
+    return scenarios
 
 
 # ── Empty report ──────────────────────────────────────────────────────────────

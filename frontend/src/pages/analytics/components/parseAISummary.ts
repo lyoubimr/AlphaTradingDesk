@@ -21,7 +21,9 @@ export interface InlineSegment {
 const HEADING = /^#{1,6}\s+(.+)$/
 const BOLD_LINE = /^\*\*(.+?)\*\*:?$/
 const BULLET = /^[-*•]\s+(.+)$/
-const NUMBERED = /^\d+[.)]\s+(.+)$/
+// "1. text", "1) text" or "- 1🔹 text" (models sometimes glue the number to the emoji).
+// A plain "- 5 trades…" stays a bullet: the number must be followed by "." / ")" or an emoji.
+const NUMBERED = /^[-*•]?\s*\d+(?:[.)]\s+|(?=\p{Extended_Pictographic}))(.+)$/u
 
 function toneOf(title: string): SummaryTone {
   if (title.includes('🧭')) return 'verdict'
@@ -70,6 +72,18 @@ export function parseAISummary(summary: string): SummarySection[] {
   }
 
   return sections.filter(s => s.items.length > 0)
+}
+
+export interface ItemLead {
+  emoji: string
+  title: string
+  rest: string
+}
+
+/** Splits "🔹 **Title** — explanation" into its three parts, or null when there is no bold lead. */
+export function splitLead(text: string): ItemLead | null {
+  const m = text.match(/^((?:\p{Extended_Pictographic}[\uFE0F\u200D]*)+)?\s*\*\*(.+?)\*\*\s*[:\-–—‑]*\s*(.*)$/su)
+  return m ? { emoji: m[1] ?? '', title: m[2].trim(), rest: m[3].trim() } : null
 }
 
 export function splitInline(text: string): InlineSegment[] {

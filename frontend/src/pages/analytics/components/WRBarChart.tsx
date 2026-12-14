@@ -1,6 +1,7 @@
 // ── WRBarChart ───────────────────────────────────────────────────────────────
 // Custom HTML horizontal bar rows — strategy / session / pair
 import type { WRByStat } from '../../../types/api'
+import { useMoney } from '../CurrencyContext'
 
 interface Props {
   data: WRByStat[]
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function WRBarChart({ data, maxItems = 12, labelTooltips }: Props) {
+  const money = useMoney()
   // Composite score: volume × win-rate — rewards both high-trade-count AND high-WR
   const active = data
     .filter(d => d.trades > 0)
@@ -66,9 +68,9 @@ export function WRBarChart({ data, maxItems = 12, labelTooltips }: Props) {
             {/* Avg PnL per trade */}
             <span
               className={`w-20 shrink-0 text-[10px] font-medium tabular-nums text-right ${pnlColor}`}
-              title={`avg/trade: ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}${row.total_pnl != null ? `  |  total: ${row.total_pnl >= 0 ? '+' : ''}$${row.total_pnl.toFixed(2)}` : ''}`}
+              title={`avg/trade: ${money(pnl, { decimals: 2 })}${row.total_pnl != null ? `  |  total: ${money(row.total_pnl, { decimals: 2 })}` : ''}`}
             >
-              {pnl >= 0 ? '+$' : '-$'}{Math.abs(pnl).toFixed(0)}
+              {money(pnl)}
               <span className="text-slate-600 font-normal ml-0.5">avg/tr</span>
             </span>
             {/* Avg actual R:R — only shown when available (strategies) */}

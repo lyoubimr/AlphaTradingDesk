@@ -1319,6 +1319,15 @@ export interface TiltReport {
 }
 export type AnalyticsScope = 'all' | 'disciplined'
 
+export interface WhatIfScenario {
+  id: string
+  rule: string
+  trades_affected: number
+  pnl_before: number
+  pnl_after: number
+  impact: number
+}
+
 export interface EquityPoint {
   date: string
   trade_id: number
@@ -1450,12 +1459,14 @@ export interface PerformanceReport {
   profile_id: number
   period: string
   scope: AnalyticsScope
+  currency: string | null
   generated_at: string
   kpi: AnalyticsKPISummary
   kpi_all: KPIReality
   risk_profile: RiskProfile
   plan_adherence: PlanAdherence
   tilt: TiltReport
+  what_if: WhatIfScenario[]
   equity_curve: EquityPoint[]
   wr_by_strategy: WRByStat[]
   wr_by_session: WRByStat[]

@@ -245,12 +245,23 @@ class TiltReport(BaseModel):
     by_daily_order: list[TiltRow] = Field(default_factory=list)  # 1st / 2nd / 3rd+ trade of the day (UTC)
 
 
+class WhatIfScenario(BaseModel):
+    """A rule replayed on the trade history (same outcomes assumed — a simple replay, not a forecast)."""
+    id: str                    # risk_cap | daily_loss_stop | max_trades_day | pause_pair | pause_session | combined
+    rule: str
+    trades_affected: int
+    pnl_before: float
+    pnl_after: float
+    impact: float              # pnl_after - pnl_before
+
+
 # ── Main response model ───────────────────────────────────────────────────────
 
 class PerformanceReport(BaseModel):
     profile_id: int
     period: str                            # "30d" | "90d" | "180d" | "all"
     scope: str = "all"                     # population of the breakdown panels: "all" | "disciplined"
+    currency: str | None = None            # profile currency of every money figure (e.g. "EUR")
     generated_at: str                      # ISO datetime
 
     # ── 1. KPI summary (disciplined trades — kept for AI prompt / backward compat)
@@ -263,6 +274,7 @@ class PerformanceReport(BaseModel):
     risk_profile: RiskProfile = Field(default_factory=RiskProfile)
     plan_adherence: PlanAdherence = Field(default_factory=PlanAdherence)
     tilt: TiltReport = Field(default_factory=TiltReport)
+    what_if: list[WhatIfScenario] = Field(default_factory=list)
 
     # ── 2. Equity curve
     equity_curve: list[EquityPoint]
