@@ -45,7 +45,8 @@ export function WhatIfCard({ data }: { data: WhatIfScenario[] }) {
       </ul>
       <p className="text-[10px] text-slate-600">
         Simple replay of your own history: same entries and outcomes, trades skipped or scaled down by the rule.
-        It shows how much a habit costs, not what the future will bring.
+        It shows how much a habit costs, not what the future will bring. Daily loss limit and trade cap are read
+        from your <span className="text-slate-400">Goals</span> settings — set them there and they appear here.
       </p>
     </div>
   )

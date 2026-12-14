@@ -333,7 +333,7 @@ def compute_performance_report(
     untouched = (
         sum(float(t["realized_pnl"]) for t in trades if t["is_be"]) if scope == "all" else 0.0
     )
-    what_if = _compute_what_if(profile, panel, capital_map, untouched)
+    what_if = _compute_what_if(profile, panel, capital_map, untouched, _daily_goal(db, profile_id))
     # ── AI cache lookup ────────────────────────────────────────────────────
     ai_summary: str | None = None
     ai_generated_at: str | None = None
@@ -1464,7 +1464,21 @@ def _compute_tilt(panel: list[dict], reality: list[dict]) -> TiltReport:
 # ── What-if replay ────────────────────────────────────────────────────────────
 
 _MAX_LOSSES_PER_DAY = 2
-_MAX_TRADES_PER_DAY = 2
+
+
+def _daily_goal(db: Session, profile_id: int) -> tuple[float | None, int | None]:
+    """Daily loss limit (% , negative) and max trades set in Goals — the single source of truth for those limits."""
+    row = db.execute(
+        text(
+            "SELECT limit_pct, max_trades FROM profile_goals "
+            "WHERE profile_id = :p AND period = 'daily' AND is_active "
+            "ORDER BY (style_id IS NULL) DESC, id LIMIT 1"
+        ),
+        {"p": profile_id},
+    ).first()
+    if row is None:
+        return None, None
+    return (float(row[0]) if row[0] is not None else None, int(row[1]) if row[1] is not None else None)
 
 
 def _replay(
@@ -1474,25 +1488,38 @@ def _replay(
     capital_map: dict[int, float] | None = None,
     skip_after_losses: int | None = None,
     max_per_day: int | None = None,
+    daily_loss_limit_pct: float | None = None,
     skip_ids: set[int] | None = None,
 ) -> tuple[float, int]:
     """Replay the trades (oldest entry first) under a rule set. Returns (P&L after, trades affected).
 
     A trade is "affected" when it is skipped, or when its size is scaled down by the risk cap.
     Outcomes are assumed identical: a scaled trade keeps its R multiple.
+    daily_loss_limit_pct (negative) stops the day once its P&L reaches that % of the capital at the day's first entry.
     """
     total = 0.0
     affected = 0
     per_day: dict[str, list[float]] = {}
+    day_capital: dict[str, float] = {}
     for t in sorted((x for x in trades if x.get("entry_date")), key=lambda x: x["entry_date"]):
         pnl = float(t["realized_pnl"])
         if skip_ids and t["id"] in skip_ids:
             affected += 1
             continue
-        day = per_day.setdefault(t["entry_date"].strftime("%Y-%m-%d"), [])
+        key = t["entry_date"].strftime("%Y-%m-%d")
+        day = per_day.setdefault(key, [])
+        if capital_map and t["id"] in capital_map:
+            day_capital.setdefault(key, capital_map[t["id"]])
         losses_today = sum(1 for p in day if p < 0)
-        if (skip_after_losses is not None and losses_today >= skip_after_losses) or (
-            max_per_day is not None and len(day) >= max_per_day
+        limit_hit = (
+            daily_loss_limit_pct is not None
+            and day_capital.get(key, 0) > 0
+            and sum(day) <= day_capital[key] * daily_loss_limit_pct / 100
+        )
+        if (
+            (skip_after_losses is not None and losses_today >= skip_after_losses)
+            or (max_per_day is not None and len(day) >= max_per_day)
+            or limit_hit
         ):
             affected += 1
             continue
@@ -1514,9 +1541,12 @@ def _compute_what_if(
     trades: list[dict],
     capital_map: dict[int, float],
     untouched_pnl: float = 0.0,
+    daily_goal: tuple[float | None, int | None] = (None, None),
 ) -> list[WhatIfScenario]:
     """Rules replayed on the history — turns advice into figures (same outcomes assumed).
 
+    Daily loss limit and daily trade cap are NOT defined here: they come from the Goals settings
+    (daily_goal), so the two features never carry separate versions of the same rule.
     untouched_pnl: P&L of trades outside the replayed population (e.g. break-even trades),
     added to before/after so the baseline matches the account's net result.
     """
@@ -1541,8 +1571,23 @@ def _compute_what_if(
     after, n = _replay(trades, skip_after_losses=_MAX_LOSSES_PER_DAY)
     add("daily_loss_stop", f"Stop trading for the day after {_MAX_LOSSES_PER_DAY} losses", after, n)
 
-    after, n = _replay(trades, max_per_day=_MAX_TRADES_PER_DAY)
-    add("max_trades_day", f"Take at most {_MAX_TRADES_PER_DAY} trades per day", after, n)
+    goal_limit, goal_max_trades = daily_goal
+    if goal_limit is not None:
+        after, n = _replay(trades, capital_map=capital_map, daily_loss_limit_pct=goal_limit)
+        add(
+            "goal_daily_loss",
+            f"Daily loss limit from your Goals: stop the day at {goal_limit:g}% of the account",
+            after,
+            n,
+        )
+    if goal_max_trades is not None:
+        after, n = _replay(trades, max_per_day=goal_max_trades)
+        add(
+            "goal_max_trades",
+            f"Daily trade cap from your Goals: at most {goal_max_trades} trades per day",
+            after,
+            n,
+        )
 
     by_pair: dict[str, list[dict]] = {}
     by_session: dict[str, list[dict]] = {}

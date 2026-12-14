@@ -119,8 +119,8 @@ RULES
 7. Behaviour findings (risk above plan, trading after losses, order of the day, manual exits) are as important as setup findings. State them only when the DATA block shows them. Never state psychological causes that the data does not show.
 8. DATA GAPS are not behaviour: trades listed as "Unassigned" simply have no strategy recorded yet, and plan-adherence figures depend on the SL/TP recorded in the journal. Mention such a gap at most once, under "Too early to tell".
 9. Never repeat the same finding in two sections. Quote strategy, session and volatility-bucket names exactly as given; do not interpret them.
-10. Every action must be a concrete rule the trader can apply and check (a number plus a condition, e.g. a risk cap, a daily trade limit, a pair to pause), tied to a figure from the DATA block.
-11. WHAT-IF REPLAY gives the measured effect of candidate rules on this very history. Prefer actions backed by it, quote their P&L impact exactly, and never invent an impact that is not listed. A risk cap shrinks position sizes, it does not remove trades: describe it as such.
+10. Every action must be a concrete rule the trader can apply and check (a number plus a condition, e.g. a risk cap, a stop rule after consecutive losses, a pair to pause), tied to a figure from the DATA block.
+11. WHAT-IF REPLAY gives the measured effect of candidate rules on this very history. Prefer actions backed by it, quote their P&L impact exactly, and never invent an impact that is not listed. A risk cap shrinks position sizes, it does not remove trades: describe it as such. Rules marked "from your Goals" are limits the trader has already configured: report what they would have saved, never propose them as new rules.
 12. Keep every figure attached to its own label. Money amounts carry the currency; "R" is a multiple of the risk taken and "%" a rate. Never present a money amount as an R multiple, and never combine figures from different blocks into a new one.
 
 OUTPUT FORMAT (Markdown only; start directly with the first heading; no intro, no outro):

@@ -247,7 +247,7 @@ class TiltReport(BaseModel):
 
 class WhatIfScenario(BaseModel):
     """A rule replayed on the trade history (same outcomes assumed — a simple replay, not a forecast)."""
-    id: str                    # risk_cap | daily_loss_stop | max_trades_day | pause_pair | pause_session | combined
+    id: str                    # risk_cap | daily_loss_stop | goal_daily_loss | goal_max_trades | pause_pair | pause_session | combined
     rule: str
     trades_affected: int
     pnl_before: float
