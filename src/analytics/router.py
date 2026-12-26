@@ -5,6 +5,9 @@ Routes:
   GET  /api/analytics/performance/{profile_id}?period=30d
        → PerformanceReport (15 metrics + cached AI summary)
 
+  GET  /api/analytics/strengths/{profile_id}
+       → StrengthsReport (best session / strategy / confidence, across same-market profiles)
+
   GET  /api/analytics/settings/{profile_id}
   PUT  /api/analytics/settings/{profile_id}
        → AnalyticsSettingsOut
@@ -36,6 +39,7 @@ from src.analytics.schemas import (
     AnalyticsSettingsOut,
     AnalyticsSettingsUpdateIn,
     PerformanceReport,
+    StrengthsReport,
 )
 from src.analytics.service import (
     compute_performance_report,
@@ -44,6 +48,7 @@ from src.analytics.service import (
     get_effective_analytics_config,
     update_analytics_settings,
 )
+from src.analytics.strengths import compute_strengths
 from src.core.deps import get_db
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -63,6 +68,12 @@ def get_performance(
 ) -> PerformanceReport:
     """Compute and return the full performance report for a profile."""
     return compute_performance_report(profile_id, period, db, scope)
+
+
+@router.get("/strengths/{profile_id}", response_model=StrengthsReport)
+def get_strengths(profile_id: int, db: Session = Depends(get_db)) -> StrengthsReport:
+    """What works best for the trader, across every profile of the same market type (in R)."""
+    return compute_strengths(profile_id, db)
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────

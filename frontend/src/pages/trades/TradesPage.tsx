@@ -9,6 +9,7 @@ import { useProfile } from '../../context/ProfileContext'
 import { tradesApi, strategiesApi, investmentApi } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { QuickStrategyEdit } from '../../components/trades/QuickStrategyEdit'
+import { RiskCockpit } from '../../components/trades/RiskCockpit'
 import type { TradeListItem, Strategy, SpotTradeOut, SpotTradeClose } from '../../types/api'
 
 // ── Status badge ──────────────────────────────────────────────────────────
@@ -355,6 +356,9 @@ export function TradesPage() {
           </>
         }
       />
+
+      {/* ── Risk cockpit (contracts profiles) ─────────────────────────── */}
+      {!isSpot && activeProfile && <RiskCockpit profile={activeProfile} refreshKey={trades} />}
 
       {/* ── KPIs ──────────────────────────────────────────────────────── */}
       {isSpot ? (

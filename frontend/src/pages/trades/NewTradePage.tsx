@@ -36,7 +36,7 @@ import type { RiskCalcResult } from '../../hooks/useRiskCalc'
 import { cn } from '../../lib/cn'
 import type { Instrument, InstrumentCreate, Profile, Strategy, WinRateStats, GoalProgressItem, MATimeframeLink } from '../../types/api'
 import { maAgeLabel } from '../../utils/maAge'
-import { formatSessionRange, tzLabel } from '../../utils/sessionUtils'
+import { detectSession, formatSessionRange, tzLabel } from '../../utils/sessionUtils'
 import { RiskAdvisorPanel } from '../../components/risk/RiskAdvisorPanel'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -211,17 +211,6 @@ const SESSIONS = [
   { label: 'Weekend',  emoji: '🌙', hours: formatSessionRange('Weekend')   },
 ] as const
 type SessionLabel = typeof SESSIONS[number]['label']
-
-function detectSession(): SessionLabel {
-  const now = new Date()
-  const day = now.getDay() // local day — 0 = Sun, 6 = Sat
-  if (day === 0 || day === 6) return 'Weekend'
-  const nowUtcH = now.getUTCHours()
-  if (nowUtcH >= 13 && nowUtcH < 17) return 'Overlap'
-  if (nowUtcH >= 13 && nowUtcH < 22) return 'New York'
-  if (nowUtcH >= 7  && nowUtcH < 16) return 'London'
-  return 'Asian'
-}
 
 /** Display-only local time string for the current time. */
 function localTimeStr(): string {

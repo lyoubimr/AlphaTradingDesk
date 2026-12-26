@@ -20,7 +20,7 @@ import type {
   VolatilitySettingsOut, NotificationSettingsOut,
   RiskBudgetOut, RiskAdvisorOut, RiskSettingsOut, PairVIOut,
   AutomationSettingsOut, AutomationSettingsUpdateIn, ConnectionTestOut, KrakenOrderOut, OpenTradeIn,
-  PerformanceReport, AnalyticsSettingsOut, AnalyticsSettingsUpdateIn,
+  PerformanceReport, AnalyticsSettingsOut, AnalyticsSettingsUpdateIn, StrengthsReport,
   AIKeysStatusOut, AIKeysUpdateIn, AIGenerateOut,
   RitualSettings, PinnedPair, PinnedPairCreate, RitualStep, RitualSession,
   SmartWLResult, WeeklyScore, StepLog,
@@ -775,6 +775,10 @@ export const analyticsApi = {
   /** GET /api/analytics/performance/{profileId}?period=30d&scope=all */
   getPerformance: (profileId: number, period = '30d', scope = 'all'): Promise<PerformanceReport> =>
     request(`/analytics/performance/${profileId}?period=${period}&scope=${scope}`),
+
+  /** GET /api/analytics/strengths/{profileId} — best session / strategy / confidence, in R */
+  getStrengths: (profileId: number): Promise<StrengthsReport> =>
+    request(`/analytics/strengths/${profileId}`),
 
   /** GET /api/analytics/settings/{profileId} */
   getSettings: (profileId: number): Promise<AnalyticsSettingsOut> =>
