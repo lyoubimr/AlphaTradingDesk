@@ -464,7 +464,7 @@ export function WatchlistsPage() {
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex flex-col gap-4" style={{ height: 'calc(100dvh - 80px)', minHeight: '400px' }}>
+    <div className="flex flex-col gap-4">
 
       {/* ── Topbar ── */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
@@ -747,7 +747,8 @@ export function WatchlistsPage() {
         </button>
       </div>
 
-      <div className="flex gap-4 flex-1 min-h-0">
+      {/* Fixed height, never squeezed by the panels above: the page scrolls, the lists scroll inside */}
+      <div className="flex gap-4 shrink-0 h-[calc(100dvh-9rem)] min-h-[480px]">
 
         {/* ── LEFT: snapshot tree ── */}
         <div className={`${

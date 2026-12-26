@@ -17,10 +17,10 @@ interface Props {
   refreshKey?: unknown
 }
 
-const TONE: Record<Tone, { box: string; stripe: string; text: string; glow: string; bar: string; icon: typeof CheckCircle2 }> = {
-  ok:   { box: 'border-emerald-500/40 bg-emerald-500/[0.07]', stripe: 'bg-emerald-500', text: 'text-emerald-400', glow: 'shadow-[0_0_40px_-12px_rgba(16,185,129,0.5)]', bar: 'border-emerald-500/50', icon: CheckCircle2 },
-  warn: { box: 'border-amber-500/40 bg-amber-500/[0.07]',     stripe: 'bg-amber-500',   text: 'text-amber-400',   glow: 'shadow-[0_0_40px_-12px_rgba(245,158,11,0.5)]', bar: 'border-amber-500/50',   icon: AlertTriangle },
-  stop: { box: 'border-red-500/50 bg-red-500/[0.09]',         stripe: 'bg-red-500',     text: 'text-red-400',     glow: 'shadow-[0_0_40px_-12px_rgba(239,68,68,0.6)]',  bar: 'border-red-500/60',     icon: OctagonX },
+const TONE: Record<Tone, { box: string; stripe: string; text: string; glow: string; bar: string; chip: string; icon: typeof CheckCircle2 }> = {
+  ok:   { box: 'border-emerald-500/35 bg-gradient-to-br from-emerald-500/[0.10] via-emerald-500/[0.03] to-transparent', stripe: 'bg-emerald-500', text: 'text-emerald-400', glow: 'shadow-[0_0_32px_-14px_rgba(16,185,129,0.55)]', bar: 'border-emerald-500/50', chip: 'bg-emerald-500/15 ring-emerald-500/30', icon: CheckCircle2 },
+  warn: { box: 'border-amber-500/35 bg-gradient-to-br from-amber-500/[0.10] via-amber-500/[0.03] to-transparent',       stripe: 'bg-amber-500',   text: 'text-amber-400',   glow: 'shadow-[0_0_32px_-14px_rgba(245,158,11,0.55)]', bar: 'border-amber-500/50',   chip: 'bg-amber-500/15 ring-amber-500/30',     icon: AlertTriangle },
+  stop: { box: 'border-red-500/45 bg-gradient-to-br from-red-500/[0.12] via-red-500/[0.04] to-transparent',             stripe: 'bg-red-500',     text: 'text-red-400',     glow: 'shadow-[0_0_32px_-14px_rgba(239,68,68,0.65)]',  bar: 'border-red-500/60',     chip: 'bg-red-500/15 ring-red-500/30',         icon: OctagonX },
 }
 
 interface Verdict {
@@ -64,15 +64,15 @@ function Tile({ icon, label, value, sub, bar, tone = 'text-slate-100' }: {
   tone?: string
 }) {
   return (
-    <div className="rounded-xl bg-surface-800/90 border border-surface-700 p-4 flex flex-col gap-1.5 min-w-0">
+    <div className="rounded-xl bg-surface-800/80 border border-surface-700 px-3.5 py-3 flex flex-col gap-1 min-w-0">
       <div className="flex items-center gap-1.5 text-slate-500">
         {icon}
-        <span className="text-[10px] font-semibold uppercase tracking-wider">{label}</span>
+        <span className="text-[10px] font-medium uppercase tracking-wider">{label}</span>
       </div>
-      <div className={cn('text-2xl font-bold tabular-nums leading-none', tone)}>{value}</div>
-      <div className="text-xs text-slate-400 leading-snug">{sub}</div>
+      <div className={cn('text-lg font-semibold tabular-nums leading-tight', tone)}>{value}</div>
+      <div className="text-[11px] text-slate-500 leading-snug">{sub}</div>
       {bar && (
-        <div className="h-2 rounded-full bg-surface-700 overflow-hidden mt-0.5">
+        <div className="h-1.5 rounded-full bg-surface-700 overflow-hidden mt-0.5">
           <div className={cn('h-full rounded-full transition-all', bar.tone)} style={{ width: `${Math.min(100, Math.max(0, bar.used))}%` }} />
         </div>
       )}
@@ -98,8 +98,8 @@ function BucketRow({ bucket, minTrades }: { bucket: StrengthBucket; minTrades: n
   return (
     <div className="space-y-1">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-sm font-medium text-slate-200 truncate">{bucket.label}</span>
-        <span className={cn('text-base font-bold tabular-nums shrink-0', tone)}>{rLabel(bucket.avg_r)}</span>
+        <span className="text-[13px] font-medium text-slate-200 truncate">{bucket.label}</span>
+        <span className={cn('text-sm font-semibold tabular-nums shrink-0', tone)}>{rLabel(bucket.avg_r)}</span>
       </div>
       <div className="flex items-center gap-2.5">
         <RBar value={bucket.avg_r} faded={!bucket.reliable} />
@@ -114,10 +114,10 @@ function BucketRow({ bucket, minTrades }: { bucket: StrengthBucket; minTrades: n
 
 function EdgeBlock({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
-    <div className="rounded-xl bg-surface-800/90 border border-surface-700 p-4 space-y-3 min-w-0">
+    <div className="rounded-xl bg-surface-800/80 border border-surface-700 px-3.5 py-3 space-y-2.5 min-w-0">
       <div className="flex items-center gap-1.5 text-slate-500">
         {icon}
-        <span className="text-[10px] font-semibold uppercase tracking-wider">{title}</span>
+        <span className="text-[10px] font-medium uppercase tracking-wider">{title}</span>
       </div>
       {children}
     </div>
@@ -130,7 +130,7 @@ function Insight({ tone, children }: { tone: 'good' | 'warn' | 'info'; children:
     warn: 'text-amber-300 bg-amber-500/10 border-amber-500/25',
     info: 'text-slate-300 bg-surface-700/60 border-surface-600',
   }[tone]
-  return <p className={cn('text-xs rounded-lg border px-2.5 py-1.5 leading-snug', style)}>{children}</p>
+  return <p className={cn('text-[11px] rounded-lg border px-2.5 py-1.5 leading-snug', style)}>{children}</p>
 }
 
 function SessionNow({ strengths }: { strengths: StrengthsReport }) {
@@ -151,8 +151,8 @@ function EdgeStrip({ strengths }: { strengths: StrengthsReport }) {
   return (
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 mb-2.5">
-        <h3 className="text-base font-bold text-slate-100">Your edge</h3>
-        <span className="text-xs text-slate-500">
+        <h3 className="text-sm font-semibold text-slate-200">Your edge</h3>
+        <span className="text-[11px] text-slate-500">
           All {strengths.market_type} profiles ({strengths.profiles_count}) · {strengths.trades_count} scored trades · in R
         </span>
       </div>
@@ -278,24 +278,24 @@ export function RiskCockpit({ profile, refreshKey }: Props) {
     <>
       <StickyBar state={state} money={money} show={!heroVisible} />
       <section className="mb-8 space-y-5">
-        <div ref={heroRef} className={cn('relative overflow-hidden rounded-2xl border p-4 sm:p-6 space-y-5', t.box, t.glow)}>
-          <div className={cn('absolute inset-y-0 left-0 w-1.5', t.stripe)} />
-          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 pl-2">
+        <div ref={heroRef} className={cn('relative overflow-hidden rounded-2xl border p-4 sm:p-5 space-y-4', t.box, t.glow)}>
+          <div className={cn('absolute inset-y-0 left-0 w-1', t.stripe)} />
+          <div className="flex items-center gap-3.5 pl-2">
+            <div className={cn('shrink-0 grid place-items-center w-11 h-11 rounded-xl ring-1', t.chip)}>
+              <Icon size={22} className={t.text} />
+            </div>
             <div className="min-w-0">
-              <div className="text-[10px] uppercase tracking-widest text-slate-500">Risk cockpit — before you open on your broker</div>
-              <div className={cn('flex items-center gap-1.5 mt-2 text-sm font-semibold', t.text)}>
-                <Icon size={16} />
-                {verdict.label}
+              <div className="text-[10px] uppercase tracking-widest text-slate-500">Risk cockpit · before you open on your broker</div>
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 mt-1">
+                <span className="text-xs font-medium text-slate-300">{verdict.label}</span>
+                <span className={cn('text-3xl sm:text-4xl font-bold tabular-nums leading-none tracking-tight', t.text)}>{verdict.big}</span>
+                {verdict.pct && <span className="text-sm font-medium text-slate-400 tabular-nums">{verdict.pct}</span>}
               </div>
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mt-0.5">
-                <span className={cn('text-5xl sm:text-6xl font-extrabold tabular-nums leading-none', t.text)}>{verdict.big}</span>
-                {verdict.pct && <span className="text-base font-semibold text-slate-300 tabular-nums">{verdict.pct}</span>}
-              </div>
-              <div className="text-sm text-slate-400 mt-2">{verdict.detail}</div>
+              <div className="text-xs text-slate-400 mt-1.5">{verdict.detail}</div>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
             <Tile
               icon={<Target size={13} />}
               label="Recommended risk"
