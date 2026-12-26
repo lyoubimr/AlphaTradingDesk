@@ -1455,6 +1455,35 @@ export interface StrategySessionRow {
   cells: StrategySessionCell[]
 }
 
+// ── Strengths (GET /api/analytics/strengths/{profileId}) — all figures in R, never money ──
+
+export interface StrengthBucket {
+  label: string
+  trades: number
+  win_rate: number
+  avg_r: number
+  reliable: boolean
+}
+
+export interface ConfidenceEdge {
+  threshold: number
+  high: StrengthBucket
+  low: StrengthBucket
+}
+
+export interface StrengthsReport {
+  market_type: string
+  profiles_count: number
+  trades_count: number
+  min_trades: number
+  sessions: StrengthBucket[]
+  best_session: string | null
+  first_trade: StrengthBucket
+  later_trades: StrengthBucket
+  confidence: ConfidenceEdge | null
+  best_strategies: StrengthBucket[]
+}
+
 export interface PerformanceReport {
   profile_id: number
   period: string

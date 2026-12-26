@@ -73,3 +73,16 @@ export function sessionTooltip(session: string): string {
   const range = formatSessionRange(session)
   return `${emoji} ${session}${ctx ? ` (${ctx})` : ''}: ${range}`
 }
+
+export type SessionName = 'Asian' | 'London' | 'Overlap' | 'New York' | 'Weekend'
+
+/** Session the given moment falls in (weekend by local day, hours by UTC). */
+export function detectSession(now: Date = new Date()): SessionName {
+  const day = now.getDay() // local day — 0 = Sun, 6 = Sat
+  if (day === 0 || day === 6) return 'Weekend'
+  const utcH = now.getUTCHours()
+  if (utcH >= 13 && utcH < 17) return 'Overlap'
+  if (utcH >= 13 && utcH < 22) return 'New York'
+  if (utcH >= 7 && utcH < 16) return 'London'
+  return 'Asian'
+}

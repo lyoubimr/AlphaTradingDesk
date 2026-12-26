@@ -392,3 +392,34 @@ class AIGenerateOut(BaseModel):
     model: str
     tokens_used: int | None = None
     generated_at: str
+
+
+# ── Strengths (cross-profile, shown on the Trades page) ───────────────────────
+
+class StrengthBucket(BaseModel):
+    """Stats of one group of trades. Compared in R, so profiles in different currencies mix safely."""
+    label: str
+    trades: int
+    win_rate: float          # 0-100
+    avg_r: float             # average realized R (pnl / risk) per trade
+    reliable: bool           # trades >= min_trades
+
+
+class ConfidenceEdge(BaseModel):
+    """Best confidence threshold: trades scored >= threshold versus the ones scored below."""
+    threshold: int
+    high: StrengthBucket
+    low: StrengthBucket
+
+
+class StrengthsReport(BaseModel):
+    market_type: str
+    profiles_count: int
+    trades_count: int
+    min_trades: int
+    sessions: list[StrengthBucket]
+    best_session: str | None = None
+    first_trade: StrengthBucket
+    later_trades: StrengthBucket
+    confidence: ConfidenceEdge | None = None
+    best_strategies: list[StrengthBucket] = []
