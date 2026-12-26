@@ -1,8 +1,9 @@
 // ── RiskCockpit ─────────────────────────────────────────────────────────────
 // Shown on the Trades page. The trade is opened on the broker first and logged here afterwards,
 // so this answers one question beforehand: how much can I risk right now, and what is my edge?
-import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, CheckCircle2, OctagonX } from 'lucide-react'
+// A slim sticky bar repeats the answer while the page is scrolled.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, CalendarClock, CheckCircle2, Clock, Gauge, Layers, OctagonX, ShieldCheck, Target, Trophy, Wallet } from 'lucide-react'
 import { analyticsApi, goalsApi, riskApi } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { formatMoney } from '../../pages/analytics/money'
@@ -16,13 +17,46 @@ interface Props {
   refreshKey?: unknown
 }
 
-const TONE_STYLE: Record<Tone, { box: string; text: string; icon: typeof CheckCircle2 }> = {
-  ok:   { box: 'border-emerald-500/30 bg-emerald-500/5', text: 'text-emerald-400', icon: CheckCircle2 },
-  warn: { box: 'border-amber-500/30 bg-amber-500/5',     text: 'text-amber-400',   icon: AlertTriangle },
-  stop: { box: 'border-red-500/30 bg-red-500/5',         text: 'text-red-400',     icon: OctagonX },
+const TONE: Record<Tone, { box: string; stripe: string; text: string; glow: string; bar: string; icon: typeof CheckCircle2 }> = {
+  ok:   { box: 'border-emerald-500/40 bg-emerald-500/[0.07]', stripe: 'bg-emerald-500', text: 'text-emerald-400', glow: 'shadow-[0_0_40px_-12px_rgba(16,185,129,0.5)]', bar: 'border-emerald-500/50', icon: CheckCircle2 },
+  warn: { box: 'border-amber-500/40 bg-amber-500/[0.07]',     stripe: 'bg-amber-500',   text: 'text-amber-400',   glow: 'shadow-[0_0_40px_-12px_rgba(245,158,11,0.5)]', bar: 'border-amber-500/50',   icon: AlertTriangle },
+  stop: { box: 'border-red-500/50 bg-red-500/[0.09]',         stripe: 'bg-red-500',     text: 'text-red-400',     glow: 'shadow-[0_0_40px_-12px_rgba(239,68,68,0.6)]',  bar: 'border-red-500/60',     icon: OctagonX },
 }
 
-function Tile({ label, value, sub, bar, tone = 'text-slate-100' }: {
+interface Verdict {
+  label: string
+  big: string
+  pct: string | null
+  detail: string
+}
+
+function buildVerdict(state: CockpitState, money: (v: number) => string): Verdict {
+  const { maxNow, recommended, limitedBy } = state
+  if (state.tone === 'stop') {
+    const dailyHit = state.dailyLeft?.hit ?? false
+    return dailyHit
+      ? { label: 'Daily loss limit reached', big: 'STOP', pct: null, detail: 'Your Goal limit is hit. No new trade until tomorrow.' }
+      : { label: 'No risk budget left', big: 'STOP', pct: null, detail: 'Wait for an open trade to close or move to break-even.' }
+  }
+  if (state.tone === 'warn') {
+    const why = limitedBy === 'daily' ? 'your daily loss limit' : limitedBy === 'budget' ? 'your free risk budget' : 'the Risk Guard cap'
+    return {
+      label: 'Size down — risk at most',
+      big: money(maxNow.amount),
+      pct: `${maxNow.pct.toFixed(1)}% of capital`,
+      detail: `Limited by ${why}. Your usual ${money(recommended.amount)} (${recommended.pct}%) does not fit.`,
+    }
+  }
+  return {
+    label: 'You can risk up to',
+    big: money(maxNow.amount),
+    pct: `${maxNow.pct.toFixed(1)}% of capital`,
+    detail: `Recommended: ${money(recommended.amount)} (${recommended.pct}% of your capital).`,
+  }
+}
+
+function Tile({ icon, label, value, sub, bar, tone = 'text-slate-100' }: {
+  icon: ReactNode
   label: string
   value: string
   sub: string
@@ -30,76 +64,82 @@ function Tile({ label, value, sub, bar, tone = 'text-slate-100' }: {
   tone?: string
 }) {
   return (
-    <div className="rounded-xl bg-surface-800 border border-surface-700 p-3.5 flex flex-col gap-1 min-w-0">
-      <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">{label}</div>
-      <div className={cn('text-xl font-semibold tabular-nums leading-tight', tone)}>{value}</div>
-      <div className="text-xs text-slate-500 leading-snug">{sub}</div>
+    <div className="rounded-xl bg-surface-800/90 border border-surface-700 p-4 flex flex-col gap-1.5 min-w-0">
+      <div className="flex items-center gap-1.5 text-slate-500">
+        {icon}
+        <span className="text-[10px] font-semibold uppercase tracking-wider">{label}</span>
+      </div>
+      <div className={cn('text-2xl font-bold tabular-nums leading-none', tone)}>{value}</div>
+      <div className="text-xs text-slate-400 leading-snug">{sub}</div>
       {bar && (
-        <div className="h-1.5 rounded-full bg-surface-700 overflow-hidden mt-1">
-          <div className={cn('h-full rounded-full', bar.tone)} style={{ width: `${Math.min(100, Math.max(0, bar.used))}%` }} />
+        <div className="h-2 rounded-full bg-surface-700 overflow-hidden mt-0.5">
+          <div className={cn('h-full rounded-full transition-all', bar.tone)} style={{ width: `${Math.min(100, Math.max(0, bar.used))}%` }} />
         </div>
       )}
     </div>
   )
 }
 
-function verdictText(state: CockpitState, money: (v: number) => string, dailyHit: boolean): { title: string; detail: string } {
-  const { maxNow, recommended, limitedBy } = state
-  if (state.tone === 'stop') {
-    return dailyHit
-      ? { title: 'Daily loss limit reached — stop trading today', detail: 'Your Goal limit is hit. No new trade until tomorrow.' }
-      : { title: 'No risk budget left — do not open a trade', detail: 'Wait for an open trade to close or move to break-even.' }
-  }
-  const upTo = `${money(maxNow.amount)} (${maxNow.pct.toFixed(1)}%)`
-  if (state.tone === 'warn') {
-    const why = limitedBy === 'daily' ? 'your daily loss limit' : limitedBy === 'budget' ? 'your free risk budget' : 'the Risk Guard cap'
-    return {
-      title: `Size down: risk at most ${upTo}`,
-      detail: `Limited by ${why}. Your usual ${money(recommended.amount)} (${recommended.pct}%) does not fit.`,
-    }
-  }
-  return {
-    title: `You can risk up to ${upTo}`,
-    detail: `Recommended: ${money(recommended.amount)} (${recommended.pct}% of your capital).`,
-  }
-}
-
-function BucketLine({ bucket, minTrades }: { bucket: StrengthBucket; minTrades: number }) {
-  const tone = !bucket.reliable ? 'text-slate-400' : bucket.avg_r >= 0 ? 'text-emerald-400' : 'text-red-400'
+// Diverging bar around 0R: green to the right when profitable, red to the left when losing. 1R = full half.
+function RBar({ value, faded }: { value: number; faded: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 text-sm">
-      <span className="text-slate-300 truncate">{bucket.label}</span>
-      <span className="shrink-0 tabular-nums text-xs">
-        <span className={cn('font-semibold', tone)}>{rLabel(bucket.avg_r)}</span>
-        <span className="text-slate-500"> · {bucket.win_rate.toFixed(0)}% win · {bucket.trades} trades</span>
-        {!bucket.reliable && <span className="text-slate-600"> (&lt;{minTrades}, small sample)</span>}
-      </span>
+    <div className="relative h-2 w-24 shrink-0 rounded-full bg-surface-700 overflow-hidden">
+      <div className="absolute inset-y-0 left-1/2 w-px bg-surface-400" />
+      <div
+        className={cn('absolute inset-y-0', value >= 0 ? 'left-1/2 bg-emerald-500' : 'right-1/2 bg-red-500', faded && 'opacity-40')}
+        style={{ width: `${Math.min(50, Math.abs(value) * 50)}%` }}
+      />
     </div>
   )
 }
 
-function EdgeBlock({ title, children }: { title: string; children: ReactNode }) {
+function BucketRow({ bucket, minTrades }: { bucket: StrengthBucket; minTrades: number }) {
+  const tone = !bucket.reliable ? 'text-slate-400' : bucket.avg_r >= 0 ? 'text-emerald-400' : 'text-red-400'
   return (
-    <div className="rounded-xl bg-surface-800 border border-surface-700 p-3.5 space-y-1.5 min-w-0">
-      <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">{title}</div>
+    <div className="space-y-1">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-sm font-medium text-slate-200 truncate">{bucket.label}</span>
+        <span className={cn('text-base font-bold tabular-nums shrink-0', tone)}>{rLabel(bucket.avg_r)}</span>
+      </div>
+      <div className="flex items-center gap-2.5">
+        <RBar value={bucket.avg_r} faded={!bucket.reliable} />
+        <span className="text-[11px] text-slate-500 tabular-nums">
+          {bucket.win_rate.toFixed(0)}% win · {bucket.trades} trades
+          {!bucket.reliable && <span className="text-slate-600"> · &lt;{minTrades}, small sample</span>}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function EdgeBlock({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return (
+    <div className="rounded-xl bg-surface-800/90 border border-surface-700 p-4 space-y-3 min-w-0">
+      <div className="flex items-center gap-1.5 text-slate-500">
+        {icon}
+        <span className="text-[10px] font-semibold uppercase tracking-wider">{title}</span>
+      </div>
       {children}
     </div>
   )
 }
 
+function Insight({ tone, children }: { tone: 'good' | 'warn' | 'info'; children: ReactNode }) {
+  const style = {
+    good: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/25',
+    warn: 'text-amber-300 bg-amber-500/10 border-amber-500/25',
+    info: 'text-slate-300 bg-surface-700/60 border-surface-600',
+  }[tone]
+  return <p className={cn('text-xs rounded-lg border px-2.5 py-1.5 leading-snug', style)}>{children}</p>
+}
+
 function SessionNow({ strengths }: { strengths: StrengthsReport }) {
   const now = detectSession()
   const stats = strengths.sessions.find((s) => s.label === now)
-  if (!stats || !stats.reliable) {
-    return <p className="text-xs text-slate-500">Now: {now} — not enough data yet.</p>
-  }
-  if (strengths.best_session === now) {
-    return <p className="text-xs text-emerald-400">✅ Now: {now} — your best session.</p>
-  }
-  if (stats.avg_r < 0) {
-    return <p className="text-xs text-amber-400">⚠️ Now: {now} — a weak session for you ({rLabel(stats.avg_r)}).</p>
-  }
-  return <p className="text-xs text-slate-400">Now: {now} ({rLabel(stats.avg_r)}).</p>
+  if (!stats || !stats.reliable) return <Insight tone="info">Now: {now} — not enough data yet.</Insight>
+  if (strengths.best_session === now) return <Insight tone="good">✅ Now: {now} — your best session.</Insight>
+  if (stats.avg_r < 0) return <Insight tone="warn">⚠️ Now: {now} — a weak session for you ({rLabel(stats.avg_r)}).</Insight>
+  return <Insight tone="info">Now: {now} ({rLabel(stats.avg_r)}).</Insight>
 }
 
 function EdgeStrip({ strengths }: { strengths: StrengthsReport }) {
@@ -110,45 +150,76 @@ function EdgeStrip({ strengths }: { strengths: StrengthsReport }) {
 
   return (
     <div>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 mb-2">
-        <h3 className="text-sm font-semibold text-slate-200">Your edge</h3>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 mb-2.5">
+        <h3 className="text-base font-bold text-slate-100">Your edge</h3>
         <span className="text-xs text-slate-500">
           All {strengths.market_type} profiles ({strengths.profiles_count}) · {strengths.trades_count} scored trades · in R
         </span>
       </div>
       {strengths.trades_count < min ? (
-        <p className="text-sm text-slate-500 rounded-xl bg-surface-800 border border-surface-700 p-3.5">
+        <p className="text-sm text-slate-500 rounded-xl bg-surface-800/90 border border-surface-700 p-4">
           Not enough closed trades yet ({strengths.trades_count}/{min}) to show what works for you.
         </p>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <EdgeBlock title="Best session">
-            {best ? <BucketLine bucket={best} minTrades={min} /> : <p className="text-xs text-slate-500">No session has {min}+ trades yet.</p>}
+          <EdgeBlock icon={<Clock size={13} />} title="Best session">
+            {best ? <BucketRow bucket={best} minTrades={min} /> : <p className="text-xs text-slate-500">No session has {min}+ trades yet.</p>}
             <SessionNow strengths={strengths} />
           </EdgeBlock>
-          <EdgeBlock title="Trade order of the day">
-            <BucketLine bucket={strengths.first_trade} minTrades={min} />
-            <BucketLine bucket={strengths.later_trades} minTrades={min} />
-            {firstBetter && <p className="text-xs text-amber-400">Your 1st trade of the day is your best — be careful with the next ones.</p>}
+          <EdgeBlock icon={<Layers size={13} />} title="Trade order of the day">
+            <BucketRow bucket={strengths.first_trade} minTrades={min} />
+            <BucketRow bucket={strengths.later_trades} minTrades={min} />
+            {firstBetter && <Insight tone="warn">Your 1st trade of the day is your best — be careful with the next ones.</Insight>}
           </EdgeBlock>
-          <EdgeBlock title="Confidence score">
+          <EdgeBlock icon={<Gauge size={13} />} title="Confidence score">
             {strengths.confidence ? (
               <>
-                <BucketLine bucket={strengths.confidence.high} minTrades={min} />
-                <BucketLine bucket={strengths.confidence.low} minTrades={min} />
-                <p className="text-xs text-slate-500">Trade only with a score of {strengths.confidence.threshold}+.</p>
+                <BucketRow bucket={strengths.confidence.high} minTrades={min} />
+                <BucketRow bucket={strengths.confidence.low} minTrades={min} />
+                <Insight tone="good">Trade only with a score of {strengths.confidence.threshold}+.</Insight>
               </>
             ) : (
               <p className="text-xs text-slate-500">Not enough scored trades yet to find your threshold.</p>
             )}
           </EdgeBlock>
-          <EdgeBlock title="Best strategies">
+          <EdgeBlock icon={<Trophy size={13} />} title="Best strategies">
             {strengths.best_strategies.length > 0
-              ? strengths.best_strategies.map((s) => <BucketLine key={s.label} bucket={s} minTrades={min} />)
+              ? strengths.best_strategies.map((s) => <BucketRow key={s.label} bucket={s} minTrades={min} />)
               : <p className="text-xs text-slate-500">No profitable strategy with {min}+ trades yet.</p>}
           </EdgeBlock>
         </div>
       )}
+    </div>
+  )
+}
+
+// Slim bar that stays at the top while scrolling; zero height so it never shifts the page.
+function StickyBar({ state, money, show }: { state: CockpitState; money: (v: number) => string; show: boolean }) {
+  const t = TONE[state.tone]
+  const Icon = t.icon
+  const stop = state.tone === 'stop'
+  return (
+    <div className="sticky top-0 z-30 h-0">
+      <div
+        className={cn(
+          'absolute inset-x-0 top-1 flex flex-wrap items-center gap-x-4 gap-y-0.5 rounded-xl border px-3.5 py-2',
+          'bg-surface-900/95 backdrop-blur shadow-xl transition-all duration-200',
+          t.bar,
+          show ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3 pointer-events-none',
+        )}
+        aria-hidden={!show}
+      >
+        <span className={cn('flex items-center gap-1.5 text-sm font-bold', t.text)}>
+          <Icon size={16} />
+          {stop ? 'STOP — do not open a trade' : `Max risk now ${money(state.maxNow.amount)} (${state.maxNow.pct.toFixed(1)}%)`}
+        </span>
+        {state.dailyLeft && !stop && (
+          <span className="text-xs text-slate-400">Daily left <b className="text-slate-200 tabular-nums">{money(state.dailyLeft.amount)}</b></span>
+        )}
+        {state.free && !stop && (
+          <span className="text-xs text-slate-400">Free budget <b className="text-slate-200 tabular-nums">{money(state.free.amount)}</b></span>
+        )}
+      </div>
     </div>
   )
 }
@@ -158,6 +229,8 @@ export function RiskCockpit({ profile, refreshKey }: Props) {
   const [guardCapPct, setGuardCapPct] = useState<number | null>(null)
   const [daily, setDaily] = useState<GoalProgressItem | null>(null)
   const [strengths, setStrengths] = useState<StrengthsReport | null>(null)
+  const [heroVisible, setHeroVisible] = useState(true)
+  const heroRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -173,7 +246,18 @@ export function RiskCockpit({ profile, refreshKey }: Props) {
   }, [profile.id, refreshKey])
 
   const capital = parseFloat(profile.capital_current)
-  if (!Number.isFinite(capital) || capital <= 0) return null
+  const hasCapital = Number.isFinite(capital) && capital > 0
+
+  // The sticky bar only appears once the big verdict has scrolled out of view
+  useEffect(() => {
+    const el = heroRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => setHeroVisible(entry.isIntersecting))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasCapital])
+
+  if (!hasCapital) return null
 
   const state = buildCockpit({
     capital,
@@ -183,62 +267,78 @@ export function RiskCockpit({ profile, refreshKey }: Props) {
     daily,
   })
   const money = (v: number) => formatMoney(v, profile.currency, { signed: false, decimals: 2 })
-  const { box, text, icon: Icon } = TONE_STYLE[state.tone]
-  const verdict = verdictText(state, money, state.dailyLeft?.hit ?? false)
+  const t = TONE[state.tone]
+  const Icon = t.icon
+  const verdict = buildVerdict(state, money)
   const free = state.free
   const dailyLeft = state.dailyLeft
+  const stop = state.tone === 'stop'
 
   return (
-    <section className="mb-8 space-y-4">
-      <div className={cn('rounded-2xl border p-4 space-y-3', box)}>
-        <div className="flex items-start gap-3">
-          <Icon size={22} className={cn('shrink-0 mt-0.5', text)} />
-          <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-widest text-slate-500">Risk cockpit — before you open on your broker</div>
-            <div className={cn('text-lg sm:text-xl font-bold leading-snug', text)}>{verdict.title}</div>
-            <div className="text-xs text-slate-400 mt-0.5">{verdict.detail}</div>
+    <>
+      <StickyBar state={state} money={money} show={!heroVisible} />
+      <section className="mb-8 space-y-5">
+        <div ref={heroRef} className={cn('relative overflow-hidden rounded-2xl border p-4 sm:p-6 space-y-5', t.box, t.glow)}>
+          <div className={cn('absolute inset-y-0 left-0 w-1.5', t.stripe)} />
+          <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 pl-2">
+            <div className="min-w-0">
+              <div className="text-[10px] uppercase tracking-widest text-slate-500">Risk cockpit — before you open on your broker</div>
+              <div className={cn('flex items-center gap-1.5 mt-2 text-sm font-semibold', t.text)}>
+                <Icon size={16} />
+                {verdict.label}
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mt-0.5">
+                <span className={cn('text-5xl sm:text-6xl font-extrabold tabular-nums leading-none', t.text)}>{verdict.big}</span>
+                {verdict.pct && <span className="text-base font-semibold text-slate-300 tabular-nums">{verdict.pct}</span>}
+              </div>
+              <div className="text-sm text-slate-400 mt-2">{verdict.detail}</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Tile
+              icon={<Target size={13} />}
+              label="Recommended risk"
+              value={money(state.recommended.amount)}
+              sub={`${state.recommended.pct}% of ${money(capital)}`}
+            />
+            <Tile
+              icon={<ShieldCheck size={13} />}
+              label="Hard cap per trade"
+              value={state.cap ? money(state.cap.amount) : '—'}
+              sub={state.cap ? `${state.cap.pct}% · Risk Guard` : 'No Risk Guard cap set'}
+            />
+            <Tile
+              icon={<Wallet size={13} />}
+              label="Free risk budget"
+              value={free ? money(free.amount) : '—'}
+              sub={free
+                ? `${free.pct.toFixed(1)}% free of ${free.maxPct}% · ${free.openTrades} open trade${free.openTrades === 1 ? '' : 's'}`
+                : 'Budget unavailable'}
+              tone={free && free.pct <= 0.05 ? 'text-red-400' : undefined}
+              bar={free ? {
+                used: free.maxPct > 0 ? (free.usedPct / free.maxPct) * 100 : 0,
+                tone: free.pct <= 0.05 ? 'bg-red-500' : free.usedPct / free.maxPct > 0.7 ? 'bg-amber-500' : 'bg-emerald-500',
+              } : undefined}
+            />
+            <Tile
+              icon={<CalendarClock size={13} />}
+              label="Daily loss left"
+              value={dailyLeft ? money(dailyLeft.amount) : '—'}
+              sub={dailyLeft
+                ? `Today ${dailyLeft.pnlPct >= 0 ? '+' : ''}${dailyLeft.pnlPct.toFixed(1)}% · limit ${dailyLeft.limitPct}%${dailyLeft.goalHit ? ' · 🎯 goal hit' : ''}`
+                : 'No daily goal — set one in Goals'}
+              tone={dailyLeft?.hit ? 'text-red-400' : stop ? 'text-red-400' : undefined}
+              bar={dailyLeft && dailyLeft.limitPct < 0 ? {
+                used: Math.max(0, (1 - (dailyLeft.pnlPct - dailyLeft.limitPct) / Math.abs(dailyLeft.limitPct)) * 100),
+                tone: dailyLeft.hit ? 'bg-red-500' : dailyLeft.pnlPct < dailyLeft.limitPct / 2 ? 'bg-amber-500' : 'bg-emerald-500',
+              } : undefined}
+            />
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <Tile
-            label="Recommended risk"
-            value={money(state.recommended.amount)}
-            sub={`${state.recommended.pct}% of ${money(capital)}`}
-          />
-          <Tile
-            label="Hard cap per trade"
-            value={state.cap ? money(state.cap.amount) : '—'}
-            sub={state.cap ? `${state.cap.pct}% · Risk Guard` : 'No Risk Guard cap set'}
-          />
-          <Tile
-            label="Free risk budget"
-            value={free ? money(free.amount) : '—'}
-            sub={free
-              ? `${free.pct.toFixed(1)}% free of ${free.maxPct}% · ${free.openTrades} open trade${free.openTrades === 1 ? '' : 's'}`
-              : 'Budget unavailable'}
-            tone={free && free.pct <= 0.05 ? 'text-red-400' : undefined}
-            bar={free ? {
-              used: free.maxPct > 0 ? (free.usedPct / free.maxPct) * 100 : 0,
-              tone: free.pct <= 0.05 ? 'bg-red-500' : free.usedPct / free.maxPct > 0.7 ? 'bg-amber-500' : 'bg-emerald-500',
-            } : undefined}
-          />
-          <Tile
-            label="Daily loss left"
-            value={dailyLeft ? money(dailyLeft.amount) : '—'}
-            sub={dailyLeft
-              ? `Today ${dailyLeft.pnlPct >= 0 ? '+' : ''}${dailyLeft.pnlPct.toFixed(1)}% · limit ${dailyLeft.limitPct}%${dailyLeft.goalHit ? ' · 🎯 goal hit' : ''}`
-              : 'No daily goal — set one in Goals'}
-            tone={dailyLeft?.hit ? 'text-red-400' : undefined}
-            bar={dailyLeft && dailyLeft.limitPct < 0 ? {
-              used: Math.max(0, (1 - (dailyLeft.pnlPct - dailyLeft.limitPct) / Math.abs(dailyLeft.limitPct)) * 100),
-              tone: dailyLeft.hit ? 'bg-red-500' : dailyLeft.pnlPct < dailyLeft.limitPct / 2 ? 'bg-amber-500' : 'bg-emerald-500',
-            } : undefined}
-          />
-        </div>
-      </div>
-
-      {strengths && <EdgeStrip strengths={strengths} />}
-    </section>
+        {strengths && <EdgeStrip strengths={strengths} />}
+      </section>
+    </>
   )
 }

@@ -27,6 +27,8 @@ export interface Profile {
   status: 'active' | 'archived' | 'deleted'
   // Sandbox profile — excluded from cross-profile aggregates (global WR, global strategy stats)
   is_test: boolean
+  /** Colour theme id of this profile (null = app default theme) */
+  theme: string | null
   /** Net deposits (deposits - withdrawals); performance % is computed on start + deposits */
   total_deposited: string
 }
@@ -43,6 +45,7 @@ export interface ProfileCreate {  name: string
   description?: string | null
   notes?: string | null
   is_test?: boolean
+  theme?: string | null
 }
 
 export interface ProfileUpdate {
@@ -60,6 +63,7 @@ export interface ProfileUpdate {
   notes?: string | null
   status?: 'active' | 'archived' | 'deleted'
   is_test?: boolean
+  theme?: string | null
 }
 
 // ── Investment / Spot (Phase 7) ───────────────────────────────────────────

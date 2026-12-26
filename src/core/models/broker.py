@@ -174,6 +174,8 @@ class Profile(Base):
     # (global WR average, global strategy stat updates). See src/stats/router.py
     # and src/trades/service.py::_update_wr_stats.
     is_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Colour theme id (frontend ThemeContext). NULL = app default theme.
+    theme: Mapped[str | None] = mapped_column(String(20))
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(

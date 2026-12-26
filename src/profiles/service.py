@@ -126,6 +126,7 @@ def create(db: Session, data: ProfileCreate) -> Profile:
         notes=data.notes,
         status="active",
         is_test=data.is_test,
+        theme=data.theme,
     )
     db.add(profile)
     db.commit()

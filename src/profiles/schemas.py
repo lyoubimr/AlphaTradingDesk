@@ -38,6 +38,7 @@ class ProfileCreate(BaseModel):
         default=False,
         description="Sandbox profile — excluded from cross-profile aggregates (global WR, global strategy stats).",
     )
+    theme: str | None = Field(default=None, pattern="^[a-z]{2,20}$")
 
 
 class ProfileUpdate(BaseModel):
@@ -57,6 +58,7 @@ class ProfileUpdate(BaseModel):
     notes: str | None = None
     status: str | None = Field(default=None, pattern="^(active|archived|deleted)$")
     is_test: bool | None = None
+    theme: str | None = Field(default=None, pattern="^[a-z]{2,20}$")
 
 
 class ProfileOut(BaseModel):
@@ -81,6 +83,7 @@ class ProfileOut(BaseModel):
     notes: str | None
     status: str
     is_test: bool
+    theme: str | None = None
     # Net deposits (deposits - withdrawals) — lets the UI compute performance on invested capital
     total_deposited: Decimal = Decimal("0")
 

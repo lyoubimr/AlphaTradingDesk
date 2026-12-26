@@ -220,6 +220,21 @@ class TestUpdateProfile:
         resp = client.put("/api/profiles/99999", json={"name": "Ghost"})
         assert resp.status_code == 404
 
+    def test_theme_can_be_set_then_cleared_back_to_app_default(self, client: TestClient):
+        created = client.post("/api/profiles", json=_profile_payload(theme="amber")).json()
+        assert created["theme"] == "amber"
+
+        profile_id = created["id"]
+        assert client.put(f"/api/profiles/{profile_id}", json={"theme": "aurora"}).json()["theme"] == "aurora"
+        # an unrelated update keeps the theme; an explicit null clears it
+        assert client.put(f"/api/profiles/{profile_id}", json={"name": "Renamed"}).json()["theme"] == "aurora"
+        assert client.put(f"/api/profiles/{profile_id}", json={"theme": None}).json()["theme"] is None
+
+    def test_theme_must_be_a_short_lowercase_id(self, client: TestClient):
+        profile_id = client.post("/api/profiles", json=_profile_payload()).json()["id"]
+        resp = client.put(f"/api/profiles/{profile_id}", json={"theme": "<script>"})
+        assert resp.status_code == 422
+
 
 # ── Tests: DELETE /api/profiles/{id} ─────────────────────────────────────────
 
