@@ -3,9 +3,10 @@
 // Reads from ProfileContext — no local fetch needed.
 
 import { useState, useRef, useEffect } from 'react'
-import { ChevronDown, User, TrendingUp, Plus } from 'lucide-react'
+import { ChevronDown, TrendingUp, Plus } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useProfile } from '../../context/ProfileContext'
+import { THEMES, toThemeId, useTheme } from '../../context/ThemeContext'
 import { cn } from '../../lib/cn'
 
 const MARKET_COLORS: Record<string, string> = {
@@ -15,9 +16,14 @@ const MARKET_COLORS: Record<string, string> = {
 
 export function ProfilePicker() {
   const { profiles, activeProfile, setActiveProfileId, loading } = useProfile()
+  const { defaultTheme } = useTheme()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
+
+  // Colour of a profile's theme, so accounts are told apart even in the list
+  const swatchOf = (theme: string | null) =>
+    THEMES.find((t) => t.id === (toThemeId(theme) ?? defaultTheme))?.swatch ?? '#6366f1'
 
   // Close on outside click
   useEffect(() => {
@@ -65,7 +71,10 @@ export function ProfilePicker() {
           open && 'border-brand-600/50 bg-surface-700',
         )}
       >
-        <User size={12} className="text-slate-500 shrink-0" />
+        <span
+          className="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-white/10"
+          style={{ backgroundColor: swatchOf(activeProfile.theme) }}
+        />
         <span className="truncate flex-1 text-left">{activeProfile.name}</span>
         <span
           className={cn(
@@ -105,14 +114,13 @@ export function ProfilePicker() {
                   p.id === activeProfile.id && 'bg-brand-600/10',
                 )}
               >
-                {/* Active dot */}
+                {/* Profile colour — ring marks the active one */}
                 <span
                   className={cn(
-                    'w-1.5 h-1.5 rounded-full shrink-0',
-                    p.id === activeProfile.id
-                      ? 'bg-brand-400'
-                      : 'bg-surface-600',
+                    'w-2.5 h-2.5 rounded-full shrink-0',
+                    p.id === activeProfile.id && 'ring-2 ring-white/50',
                   )}
+                  style={{ backgroundColor: swatchOf(p.theme) }}
                 />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">

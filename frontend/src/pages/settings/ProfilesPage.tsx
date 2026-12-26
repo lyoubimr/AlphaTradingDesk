@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { useProfile } from '../../context/ProfileContext'
+import { THEMES } from '../../context/ThemeContext'
 import { profilesApi, brokersApi, reviewTagsApi } from '../../lib/api'
 import { accountPerformance } from '../../lib/performance'
 import type { CustomTagDef, ReviewTagsConfig } from '../../lib/api'
@@ -633,6 +634,8 @@ interface ProfileFormData {
   min_pnl_pct_for_stats: string
   description: string
   is_test: boolean
+  /** '' = app default theme */
+  theme: string
 }
 
 const EMPTY_FORM: ProfileFormData = {
@@ -647,6 +650,7 @@ const EMPTY_FORM: ProfileFormData = {
   min_pnl_pct_for_stats: '0.1',
   description: '',
   is_test: false,
+  theme: '',
 }
 
 function profileToForm(p: Profile): ProfileFormData {
@@ -662,6 +666,7 @@ function profileToForm(p: Profile): ProfileFormData {
     min_pnl_pct_for_stats: p.min_pnl_pct_for_stats,
     description: p.description ?? '',
     is_test: p.is_test,
+    theme: p.theme ?? '',
   }
 }
 
@@ -729,6 +734,7 @@ function ProfileModal({ profile, brokers, onClose, onSaved }: ProfileModalProps)
           min_pnl_pct_for_stats: form.min_pnl_pct_for_stats,
           description: form.description || null,
           is_test: form.is_test,
+          theme: form.theme || null,
         }
         await profilesApi.update(profile.id, update)
       } else {
@@ -744,6 +750,7 @@ function ProfileModal({ profile, brokers, onClose, onSaved }: ProfileModalProps)
           min_pnl_pct_for_stats: form.min_pnl_pct_for_stats,
           description: form.description || null,
           is_test: form.is_test,
+          theme: form.theme || null,
         }
         await profilesApi.create(create)
       }
@@ -859,6 +866,44 @@ function ProfileModal({ profile, brokers, onClose, onSaved }: ProfileModalProps)
                 />
               </span>
             </button>
+          </Field>
+
+          {/* Profile theme */}
+          <Field label="Theme">
+            <div className="grid grid-cols-5 gap-2">
+              <button
+                type="button"
+                onClick={() => set('theme', '')}
+                title="App default"
+                className={cn(
+                  'h-9 rounded-lg border-2 border-dashed text-[10px] font-medium transition-colors',
+                  form.theme === ''
+                    ? 'border-brand-400 text-brand-300 bg-brand-600/10'
+                    : 'border-surface-600 text-slate-500 hover:border-surface-500',
+                )}
+              >
+                Default
+              </button>
+              {THEMES.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => set('theme', t.id)}
+                  title={t.label}
+                  aria-label={t.label}
+                  className={cn(
+                    'h-9 rounded-lg border-2 transition-all flex items-center justify-center text-sm',
+                    form.theme === t.id ? 'border-white/70 scale-105' : 'border-transparent opacity-80 hover:opacity-100',
+                  )}
+                  style={{ backgroundColor: t.swatch }}
+                >
+                  {t.emoji}
+                </button>
+              ))}
+            </div>
+            <span className="block text-[10px] text-slate-600 mt-1">
+              The app switches to this look when the profile is active — a quick way to tell your accounts apart.
+            </span>
           </Field>
 
           {/* Market type */}

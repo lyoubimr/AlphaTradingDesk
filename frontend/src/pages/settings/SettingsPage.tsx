@@ -171,7 +171,7 @@ function SystemHealthSection() {
 
 // ── Page ──────────────────────────────────────────────────────────────────
 export function SettingsPage() {
-  const { theme, setTheme } = useTheme()
+  const { defaultTheme, setDefaultTheme } = useTheme()
   const { activeProfile } = useProfile()
 
   return (
@@ -189,17 +189,17 @@ export function SettingsPage() {
         <SettingsSection
           icon={<Palette size={16} />}
           title="Appearance"
-          description="Choose a colour theme for the app — persisted locally"
+          description="App default theme — used by profiles without their own. Give a profile its own theme from the palette icon in the top bar or in Profiles."
         >
           <div className="space-y-2 pt-1">
             {THEMES.map((t) => (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTheme(t.id as ThemeId)}
+                onClick={() => setDefaultTheme(t.id as ThemeId)}
                 className={cn(
                   'w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-all text-left',
-                  theme === t.id
+                  defaultTheme === t.id
                     ? 'border-brand-500/50 bg-brand-600/10'
                     : 'border-surface-600/50 bg-surface-700/40 hover:border-surface-500',
                 )}
@@ -208,7 +208,7 @@ export function SettingsPage() {
                 <span
                   className={cn(
                     'w-5 h-5 rounded-full shrink-0 ring-2 ring-offset-1 ring-offset-surface-800 transition-all',
-                    theme === t.id ? 'ring-white/40' : 'ring-transparent',
+                    defaultTheme === t.id ? 'ring-white/40' : 'ring-transparent',
                   )}
                   style={{ backgroundColor: t.swatch }}
                 />
@@ -220,9 +220,9 @@ export function SettingsPage() {
                     {t.description}
                   </span>
                 </span>
-                {theme === t.id && (
+                {defaultTheme === t.id && (
                   <span className="text-[10px] font-semibold text-brand-400 bg-brand-600/15 border border-brand-600/30 px-2 py-0.5 rounded-full shrink-0">
-                    Active
+                    Default
                   </span>
                 )}
               </button>

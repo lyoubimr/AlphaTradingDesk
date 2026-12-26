@@ -4,8 +4,8 @@ import { Bell, TrendingUp, Palette, Menu } from 'lucide-react'
 import { ProfilePicker } from './ProfilePicker'
 import { SessionsIndicator } from '../dashboard/TradingSessions'
 import { useProfile } from '../../context/ProfileContext'
-import { useTheme } from '../../context/ThemeContext'
-import { statsApi, volatilityApi } from '../../lib/api'
+import { useTheme, type ThemeId } from '../../context/ThemeContext'
+import { profilesApi, statsApi, volatilityApi } from '../../lib/api'
 import { accountPerformance } from '../../lib/performance'
 import type { WinRateStats, LivePricesResponse } from '../../types/api'
 
@@ -123,12 +123,14 @@ export function Topbar({ onMenuOpen }: { onMenuOpen?: () => void }) {
       </div>
 
       {/* ── Right: WR pill + market pills + clock + theme picker + bell ── */}
-      <div className="flex items-center gap-4 shrink-0 pl-4">
+      <div className="flex items-center gap-3 shrink-0 pl-3">
         {/* Global win-rate across all profiles */}
         <GlobalWRPill />
 
-        {/* Live market prices — polls /api/volatility/prices/live every 30s */}
-        <LivePricesBar />
+        {/* Live market prices — polls /api/volatility/prices/live every 30s. Wide screens only: keeps the bar uncluttered. */}
+        <div className="hidden min-[1400px]:block">
+          <LivePricesBar />
+        </div>
 
         {/* Local time + timezone */}
         <LocalClock />
@@ -192,7 +194,8 @@ function LivePricesBar() {
 
 // ── Theme picker ──────────────────────────────────────────────────────────
 function ThemePicker() {
-  const { theme, setTheme, themes } = useTheme()
+  const { theme, setDefaultTheme, setProfileTheme, themes } = useTheme()
+  const { activeProfile, refetch } = useProfile()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -205,6 +208,21 @@ function ThemePicker() {
   }, [])
 
   const current = themes.find((t) => t.id === theme)
+
+  // The theme belongs to the active profile (saved in the DB); without a profile it is the app default
+  async function choose(id: ThemeId | null) {
+    setOpen(false)
+    if (!activeProfile) {
+      if (id) setDefaultTheme(id)
+      return
+    }
+    if (id) setProfileTheme(id)
+    try {
+      await profilesApi.update(activeProfile.id, { theme: id })
+    } finally {
+      refetch()
+    }
+  }
 
   return (
     <div ref={ref} className="relative">
@@ -219,36 +237,59 @@ function ThemePicker() {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-2 z-50 w-52
-          bg-surface-800 border border-surface-600 rounded-xl shadow-2xl overflow-hidden">
+        <div className="absolute right-0 top-full mt-2 z-50 w-60 max-h-[70vh] overflow-y-auto
+          bg-surface-800 border border-surface-600 rounded-xl shadow-2xl">
           <div className="px-3 py-2 border-b border-surface-700">
-            <p className="text-[10px] text-slate-500 uppercase tracking-wide font-medium">Theme</p>
+            <p className="text-[10px] text-slate-500 uppercase tracking-wide font-medium">
+              {activeProfile ? `Theme · ${activeProfile.name}` : 'Theme'}
+            </p>
+            {activeProfile && (
+              <p className="text-[10px] text-slate-600 mt-0.5">Saved on this profile — each account gets its own look.</p>
+            )}
           </div>
           <div className="py-1">
-            {themes.map((t) => (
+            {activeProfile && (
               <button
-                key={t.id}
                 type="button"
-                onClick={() => { setTheme(t.id); setOpen(false) }}
+                onClick={() => choose(null)}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-surface-700 ${
-                  theme === t.id ? 'bg-brand-600/15' : ''
+                  !activeProfile.theme ? 'bg-brand-600/15' : ''
                 }`}
               >
-                <span
-                  className="w-4 h-4 rounded-full border-2 border-white/20 shrink-0"
-                  style={{ backgroundColor: t.swatch }}
-                />
+                <span className="w-4 h-4 rounded-full border-2 border-dashed border-slate-500 shrink-0" />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-medium text-slate-200">{t.emoji} {t.label}</span>
-                    {theme === t.id && (
-                      <span className="text-[9px] text-brand-400 font-semibold">✓</span>
-                    )}
-                  </div>
-                  <p className="text-[9px] text-slate-600 truncate">{t.description}</p>
+                  <span className="text-xs font-medium text-slate-200">
+                    App default {!activeProfile.theme && <span className="text-[9px] text-brand-400 font-semibold">✓</span>}
+                  </span>
+                  <p className="text-[9px] text-slate-600 truncate">Same theme as profiles without their own</p>
                 </div>
               </button>
-            ))}
+            )}
+            {themes.map((t) => {
+              const selected = activeProfile ? activeProfile.theme === t.id : theme === t.id
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => choose(t.id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-surface-700 ${
+                    selected ? 'bg-brand-600/15' : ''
+                  }`}
+                >
+                  <span
+                    className="w-4 h-4 rounded-full border-2 border-white/20 shrink-0"
+                    style={{ backgroundColor: t.swatch }}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium text-slate-200">{t.emoji} {t.label}</span>
+                      {selected && <span className="text-[9px] text-brand-400 font-semibold">✓</span>}
+                    </div>
+                    <p className="text-[9px] text-slate-600 truncate">{t.description}</p>
+                  </div>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}

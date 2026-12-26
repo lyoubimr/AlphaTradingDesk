@@ -7,6 +7,7 @@ import { Outlet } from 'react-router-dom'
 import { Sidebar } from '../components/sidebar/Sidebar'
 import { Topbar } from '../components/topbar/Topbar'
 import { ProfileProvider } from '../context/ProfileContext'
+import { ProfileThemeSync } from '../context/ProfileThemeSync'
 
 type ApiStatus = 'online' | 'offline' | 'connecting'
 
@@ -54,6 +55,7 @@ export function AppLayout() {
 
   return (
     <ProfileProvider>
+      <ProfileThemeSync />
       <div className="flex h-screen bg-surface-950 overflow-hidden">
 
         {/* ── Mobile backdrop ─────────────────────────────────────────── */}
@@ -76,7 +78,7 @@ export function AppLayout() {
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
           <Topbar onMenuOpen={() => setSidebarOpen(true)} />
 
-          <main className="flex-1 overflow-y-auto">
+          <main className="flex-1 overflow-y-auto overflow-x-hidden">
             <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-6">
               <Outlet />
             </div>

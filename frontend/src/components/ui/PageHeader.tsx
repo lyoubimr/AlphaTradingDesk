@@ -24,8 +24,8 @@ export function PageHeader({
   actions,
 }: PageHeaderProps) {
   return (
-    <div className="flex items-start justify-between gap-4 mb-8">
-      <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 mb-6 sm:mb-8">
+      <div className="flex items-center gap-3 min-w-0">
         <span className="text-3xl leading-none select-none" aria-hidden="true">{icon}</span>
         <div>
           <div className="flex items-center gap-2">

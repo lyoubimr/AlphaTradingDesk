@@ -172,6 +172,63 @@ html, body, #root {
   --color-surface-400: #424242;
 }
 
+/* ── 7. Emerald — deep forest surfaces + vivid emerald ─────────────── */
+[data-theme="emerald"] {
+  --color-brand-50:  #ecfdf5;
+  --color-brand-100: #d1fae5;
+  --color-brand-200: #a7f3d0;
+  --color-brand-400: #34d399;
+  --color-brand-500: #10b981;
+  --color-brand-600: #059669;
+  --color-brand-700: #047857;
+  --color-brand-900: #022c22;
+  --color-surface-950: #010a07;
+  --color-surface-900: #04120d;
+  --color-surface-800: #081c15;
+  --color-surface-700: #0d281e;
+  --color-surface-600: #123629;
+  --color-surface-500: #1a4936;
+  --color-surface-400: #266149;
+}
+
+/* ── 8. Rose — wine-black surfaces + rose red ──────────────────────── */
+[data-theme="rose"] {
+  --color-brand-50:  #fff1f2;
+  --color-brand-100: #ffe4e6;
+  --color-brand-200: #fecdd3;
+  --color-brand-400: #fb7185;
+  --color-brand-500: #f43f5e;
+  --color-brand-600: #e11d48;
+  --color-brand-700: #be123c;
+  --color-brand-900: #4c0519;
+  --color-surface-950: #0c0306;
+  --color-surface-900: #16060d;
+  --color-surface-800: #210a14;
+  --color-surface-700: #2c0f1c;
+  --color-surface-600: #3a1526;
+  --color-surface-500: #4d1c33;
+  --color-surface-400: #692a47;
+}
+
+/* ── 9. Moon — midnight navy + moonlight sky blue ──────────────────── */
+[data-theme="moon"] {
+  --color-brand-50:  #f0f9ff;
+  --color-brand-100: #e0f2fe;
+  --color-brand-200: #bae6fd;
+  --color-brand-400: #7dd3fc;
+  --color-brand-500: #38bdf8;
+  --color-brand-600: #0284c7;
+  --color-brand-700: #0369a1;
+  --color-brand-900: #082f49;
+  --color-surface-950: #050816;
+  --color-surface-900: #0a1024;
+  --color-surface-800: #0f1830;
+  --color-surface-700: #16223f;
+  --color-surface-600: #1d2d52;
+  --color-surface-500: #2a3f70;
+  --color-surface-400: #3d5694;
+}
+
 /* ── Utility button classes ─────────────────────────────────────────────── */
 .atd-btn-primary {
   display: inline-flex;
